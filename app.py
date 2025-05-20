@@ -1,0 +1,271 @@
+import os
+from datetime import datetime, timedelta
+import time, pytz
+from dotenv import load_dotenv
+from alpaca_trade_api.rest import REST, TimeFrame
+
+# Load environment variables
+load_dotenv(override=True)
+API_KEY = os.getenv("APCA_API_KEY_ID")
+SECRET_KEY = os.getenv("APCA_API_SECRET_KEY")
+BASE_URL = os.getenv("APCA_API_BASE_URL")
+
+# Initialize API
+ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
+
+EMA_PERIOD = 13
+EMA_PERIOD_WITH_CUR_PRICE = EMA_PERIOD + 1
+EMA_SMOOOTHING_FACTOR = 2 / (EMA_PERIOD_WITH_CUR_PRICE + 1)
+
+SYMBOL = "QQQ"
+
+
+def calculate_ema(current_price, prev_ema):
+    """Calculate EMA given current price and previous EMA."""
+    return (EMA_SMOOOTHING_FACTOR * current_price) + ((1 - EMA_SMOOOTHING_FACTOR) * prev_ema)
+
+
+def log_output(message, file="output.log"):
+    """Log output to a file."""
+    with open(file, "a") as f:
+        f.write(f"{datetime.now()} - {message}\n")
+
+
+def get_max_quantity(symbol):
+    """Get the maximum quantity of shares that can be bought."""
+    account = ALPACA_API.get_account()
+    buying_power = float(account.buying_power)
+    if buying_power <= 0:
+        raise ValueError(f"Insufficient buying power. {buying_power} available.")
+    current_price = ALPACA_API.get_latest_quote(symbol).ask_price
+    max_quantity = int(buying_power / current_price)
+
+    return max_quantity
+
+def get_shares_held(symbol):
+    """Get the number of shares held for a symbol."""
+    positions = ALPACA_API.list_positions()
+    for position in positions:
+        if position.symbol == symbol:
+            return int(position.qty)
+    return 0
+
+def get_latest_bars(symbol, minutes):
+    """Get the latest bars for a symbol from the last minutes specified."""
+    now = datetime.now(pytz.UTC)
+    start = now - timedelta(minutes=minutes)
+    end = now
+
+    bars = ALPACA_API.get_bars(symbol, TimeFrame.Minute, start=start.isoformat(), end=end.isoformat(), feed='iex')
+    if not bars:
+        raise ValueError(f"No data available for the given symbol {symbol}.")
+    return bars
+
+
+
+class StockBot:
+    def __init__(self, symbol, log=False):
+        self.symbol = symbol
+        self.waiting_to_sell = False
+        self.waiting_to_buy = False
+        self.ema_historical_prices = []
+        self.last_minute_closed = None
+        self.current_price = None
+        self.current_ema = None
+        self.log = log
+        self.initialize_historical_minutes_closes()
+       
+    
+    def initialize_historical_minutes_closes(self):
+        """
+        Initialize the historical closing prices for the last 'period' minutes.
+        :param symbol: The stock symbol to fetch data for.
+        :param period: Number of minutes to look back for historical data.
+        :param output_list: List to store the historical closing prices.
+        :return: The timestamp of the last bar fetched.
+        """
+        time_to_go_back = EMA_PERIOD * 2 + 1  # Go back twice the period to ensure we have enough data
+        bars = get_latest_bars(self.symbol, time_to_go_back)
+        log_output(f"Initializing historical closing prices for {self.symbol} for the last {time_to_go_back} minutes.")
+
+        for bar in bars:
+            cur_price = bar.c
+            cur_time = bar.t
+            self.fill_in_missing_prices(cur_price, cur_time)
+            self.add_historical_price(cur_price, cur_time)
+
+        if len(self.ema_historical_prices) < EMA_PERIOD:
+            raise ValueError(f"Not enough data to initialize EMA. Expected at least {EMA_PERIOD} prices, got {len(self.ema_historical_prices)}.")
+        
+        log_output(f"Finished initializing historical closing prices for {self.symbol}.")
+
+    def set_ema(self):
+        """
+        Set the EMA using the historical prices.
+        """
+        if len(self.ema_historical_prices) < EMA_PERIOD:
+            raise ValueError("Not enough data to calculate EMA.")
+        
+        prices = self.ema_historical_prices # + [self.current_price]
+        sma = sum(prices[:EMA_PERIOD]) / EMA_PERIOD
+        ema = sma
+        for price in prices[EMA_PERIOD:]:
+            ema = calculate_ema(price, ema)
+
+        self.current_ema = ema
+
+    def buy(self):
+        num_shares = get_max_quantity(self.symbol)
+        price_to_buy = round(self.current_ema, 2)
+        if num_shares > 0:
+            log_output(f"Attempting to buy {num_shares} of {self.symbol} at ${price_to_buy}")
+            ALPACA_API.submit_order(
+                symbol=self.symbol,
+                qty=num_shares,
+                side='buy',
+                type='limit',
+                limit_price=price_to_buy,
+                time_in_force='ioc'
+            )
+
+    def sell(self):
+        num_shares = get_shares_held(self.symbol)
+        price_to_sell = round(self.current_price, 2)
+        if num_shares > 0:
+            log_output(f"Attempting to sell {num_shares} of {self.symbol} at ${price_to_sell}")
+            ALPACA_API.submit_order(
+                symbol=self.symbol,
+                qty=num_shares,
+                side='sell',
+                type='limit',
+                limit_price=price_to_sell,
+                time_in_force='day'
+            )
+
+    def perform_trade(self, action):
+        """
+        Perform a trade action (buy/sell).
+        :param action: 'buy' or 'sell'
+        """
+        # Check if there is a current outstanding order
+        outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
+        for order in outstanding_orders:
+            log_output(f"Cancelling outstanding {order.side} order found for {self.symbol}:")
+            try:
+                ALPACA_API.cancel_order(order.id)
+            except Exception as e:
+                log_output(f"Error cancelling order: {e}")
+
+        if action == 'buy':
+            if not self.waiting_to_buy:
+                raise RuntimeError("Attempting to buy while not waiting to buy.")
+            self.buy()
+            self.waiting_to_buy = False
+            self.waiting_to_sell = False
+        elif action == 'sell':
+            if not self.waiting_to_sell:
+                raise RuntimeError("Attempting to sell while not waiting to sell.")
+            # TODO - check how bad the loss is before selling - see discord solution of manually tracking lots
+ 
+
+            self.sell()
+            self.waiting_to_sell = False
+            self.waiting_to_buy = False
+        else:
+            raise ValueError("Invalid action. Use 'buy' or 'sell'.")
+
+    def update(self):
+        if self.log:
+            log_output(f"{self.current_price:.2f}, {self.current_ema:.2f}", file="plot.log")
+
+        if not self.waiting_to_buy and not self.waiting_to_sell:
+            if self.current_ema > self.current_price:
+                self.waiting_to_buy = True
+            elif self.current_ema < self.current_price:
+                self.waiting_to_sell = True
+        else:
+            if self.current_price >= self.current_ema and self.waiting_to_buy:
+                self.perform_trade('buy')
+            elif self.current_ema >= self.current_price and self.waiting_to_sell:
+                self.perform_trade('sell')
+
+    def set_latest_minute_closed_price(self):
+        """
+        Get the latest closed price for a symbol.
+        """
+        if not ALPACA_API.get_clock().is_open:
+            raise RuntimeError("Market is closed.")
+        
+        now = datetime.now(pytz.UTC)
+        five_minutes_ago = now - timedelta(minutes=5)
+        bars = ALPACA_API.get_bars(self.symbol, TimeFrame.Minute, start=five_minutes_ago.isoformat(), end=now.isoformat(), feed='iex')
+        if bars:
+            closing_price, closing_time = bars[-1].c, bars[-1].t
+            if closing_time != self.last_minute_closed:
+                self.fill_in_missing_prices(closing_price, closing_time)
+                self.add_historical_price(closing_price, closing_time)
+        else:
+            log_output(f"No bars found for {self.symbol} between {five_minutes_ago} and {now}.")
+
+    def set_current_price(self):
+        """
+        Set the current price of the stock.
+        """
+        current_quote = ALPACA_API.get_latest_quote(self.symbol)
+        self.current_price = current_quote.ask_price
+
+    def add_historical_price(self, price, time):
+        """
+        Add a historical price to the list.
+        """
+        log_output(f"Adding new closing price: ${price:.2f} from {time}")
+        if len(self.ema_historical_prices) > EMA_PERIOD:
+            raise ValueError(f"Too many historical prices stored. Expected {EMA_PERIOD} or less, got {len(self.ema_historical_prices)}.")
+        elif len(self.ema_historical_prices) == EMA_PERIOD:
+            self.ema_historical_prices.pop(0)
+            
+        self.ema_historical_prices.append(price)
+        self.last_minute_closed = time
+
+    def fill_in_missing_prices(self, closing_price, closing_time):
+        """
+        Fill in missing prices for historical closes.
+        """
+        if len(self.ema_historical_prices) == 0:
+            # If it's the first price, nothing to fill in
+            return
+        
+        time_difference = (closing_time - self.last_minute_closed).total_seconds() / 60
+        if time_difference > 1:
+            average_change = (closing_price - self.ema_historical_prices[-1]) / time_difference
+            # If more than 1 minute has passed, fill in the missing prices
+            for i in range(1, int(time_difference)):
+                missing_time = self.last_minute_closed + timedelta(minutes=i)
+                estimated_price = self.ema_historical_prices[-1] + (average_change * i)
+                log_output(f"Filling in missing closing price: {missing_time} - ${estimated_price:.2f}")
+                self.add_historical_price(estimated_price, missing_time)
+
+
+    def begin(self):
+        """
+        Begin the trading bot.
+        """
+        while True:
+            # Check if the market is open
+            if ALPACA_API.get_clock().is_open: # NOTE - improve performance by instead stopping the bot when market is closed
+                self.set_latest_minute_closed_price()
+                self.set_current_price()
+                self.set_ema()
+                self.update()
+                time.sleep(1)  # Sleep for a second to avoid hitting the API too hard
+            else:
+                time.sleep(60)
+        
+        
+
+def main():
+    bot = StockBot(SYMBOL, log=True) 
+    bot.begin()
+
+if __name__ == "__main__":
+    main()
