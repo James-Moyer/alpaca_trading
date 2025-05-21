@@ -14,8 +14,8 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 EMA_PERIOD = 13
-EMA_PERIOD_WITH_CUR_PRICE = EMA_PERIOD + 1
-EMA_SMOOOTHING_FACTOR = 2 / (EMA_PERIOD_WITH_CUR_PRICE + 1)
+# EMA_PERIOD_WITH_CUR_PRICE = EMA_PERIOD + 1
+EMA_SMOOOTHING_FACTOR = 2 / (EMA_PERIOD + 1)
 
 SYMBOL = "QQQ"
 
@@ -58,7 +58,7 @@ def get_latest_bars(symbol, minutes):
 
     bars = ALPACA_API.get_bars(symbol, TimeFrame.Minute, start=start.isoformat(), end=end.isoformat(), feed='iex')
     if not bars:
-        raise ValueError(f"No data available for the given symbol {symbol}.")
+        return []
     return bars
 
 
@@ -95,7 +95,7 @@ class StockBot:
             self.add_historical_price(cur_price, cur_time)
 
         if len(self.ema_historical_prices) < EMA_PERIOD:
-            raise ValueError(f"Not enough data to initialize EMA. Expected at least {EMA_PERIOD} prices, got {len(self.ema_historical_prices)}.")
+            log_output(f"Not enough data to initialize EMA. Expected at least {EMA_PERIOD} prices, got {len(self.ema_historical_prices)}.")
         
         log_output(f"Finished initializing historical closing prices for {self.symbol}.")
 
@@ -104,7 +104,7 @@ class StockBot:
         Set the EMA using the historical prices.
         """
         if len(self.ema_historical_prices) < EMA_PERIOD:
-            raise ValueError("Not enough data to calculate EMA.")
+            return
         
         prices = self.ema_historical_prices # + [self.current_price]
         sma = sum(prices[:EMA_PERIOD]) / EMA_PERIOD
@@ -175,6 +175,9 @@ class StockBot:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
 
     def update(self):
+        if len(self.ema_historical_prices) < EMA_PERIOD:
+            return
+
         if self.log:
             log_output(f"{self.current_price:.2f}, {self.current_ema:.2f}", file="plot.log")
 
