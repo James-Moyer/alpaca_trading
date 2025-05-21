@@ -39,8 +39,6 @@ def get_max_quantity(symbol):
     """Get the maximum quantity of shares that can be bought."""
     account = ALPACA_API.get_account()
     buying_power = float(account.buying_power)
-    if buying_power <= 0:
-        raise ValueError(f"Insufficient buying power. {buying_power} available.")
     current_price = ALPACA_API.get_latest_quote(symbol).ask_price
     max_quantity = int(buying_power / current_price)
 
