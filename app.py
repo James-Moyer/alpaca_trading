@@ -1,11 +1,6 @@
-"""
-TODO:
- - Delete previous logs at the start of the day
- - End of day sell offs
-"""
-import os
-from datetime import datetime, timedelta
-import time, pytz
+import os, shutil, time, pytz
+from datetime import datetime, timedelta, date
+from math import ceil
 from dotenv import load_dotenv
 from alpaca_trade_api.rest import REST, TimeFrame, APIError
 
@@ -23,17 +18,18 @@ EMA_SMOOOTHING_FACTOR = 2 / (EMA_PERIOD + 1)
 
 SYMBOL = "QQQ"
 
+LOG_FILE = "output.log"
+PLOT_FILE = "plot.log"
+
 
 def calculate_ema(current_price, prev_ema):
     """Calculate EMA given current price and previous EMA."""
     return (EMA_SMOOOTHING_FACTOR * current_price) + ((1 - EMA_SMOOOTHING_FACTOR) * prev_ema)
 
-
-def log_output(message, file="output.log"):
+def log_output(message, file=LOG_FILE):
     """Log output to a file."""
     with open(file, "a") as f:
         f.write(f"{datetime.now()} - {message}\n")
-
 
 def get_max_quantity(symbol):
     """Get the maximum quantity of shares that can be bought."""
@@ -63,6 +59,28 @@ def get_latest_bars(symbol, minutes):
         return []
     return bars
 
+def get_minutes_until_market_open():
+    """Get the time until the market opens."""
+    clock = ALPACA_API.get_clock()
+    next_opening_time = clock.next_open.astimezone(pytz.UTC)
+    now = datetime.now(pytz.UTC)
+    time_until_open = (next_opening_time - now).total_seconds() / 60
+    return ceil(time_until_open)
+
+def get_minutes_until_market_close():
+    """Get the time until the market closes."""
+    clock = ALPACA_API.get_clock()
+    next_closing_time = clock.next_close.astimezone(pytz.UTC)
+    now = datetime.now(pytz.UTC)
+    time_until_close = (next_closing_time - now).total_seconds() / 60
+    return ceil(time_until_close)
+
+def wait_for_market_open():
+    """Wait for the market to open."""
+    time_until_open = get_minutes_until_market_open()
+    log_output(f"Market is closed. Waiting for market to open in {time_until_open} minutes.")
+    while not ALPACA_API.get_clock().is_open:
+        time.sleep(1)
 
 
 class StockBot:
@@ -164,21 +182,13 @@ class StockBot:
                 log_output(f"Error cancelling order: {e}")
 
         if action == 'buy':
-            if not self.waiting_to_buy:
-                raise RuntimeError("Attempting to buy while not waiting to buy.")
             self.buy()
             self.waiting_to_buy = False
             self.waiting_to_sell = True
         elif action == 'sell':
-            if not self.waiting_to_sell:
-                raise RuntimeError("Attempting to sell while not waiting to sell.")
-            
-            if self.get_total_pl_percent() < -0.05:
-                log_output(f"Total PL percent is too low: {self.get_total_pl_percent()}% - not selling")
-            else:
-                self.sell()
-                self.waiting_to_sell = False
-                self.waiting_to_buy = True
+            self.sell()
+            self.waiting_to_sell = False
+            self.waiting_to_buy = True
         else:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
 
@@ -198,7 +208,7 @@ class StockBot:
         
         latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         if self.log:
-            log_output(f"{latest_price:.2f}, {self.current_ema:.2f}", file="plot.log")
+            log_output(f"{latest_price:.2f}, {self.current_ema:.2f}", file=PLOT_FILE)
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
             # This is the initial state
@@ -210,7 +220,10 @@ class StockBot:
             if latest_price >= self.current_ema and self.waiting_to_buy:
                 self.perform_trade('buy')
             elif self.current_ema >= latest_price and self.waiting_to_sell:
-                self.perform_trade('sell')
+                if self.get_total_pl_percent() < -0.05: # TODO - remove this?
+                    log_output(f"Total PL percent is too low: {self.get_total_pl_percent()}% - not selling")
+                else:
+                    self.perform_trade('sell')
 
     def set_latest_minute_closed_price(self):
         """
@@ -269,19 +282,70 @@ class StockBot:
                 log_output(f"Filling in missing closing price: {missing_time} - ${estimated_price:.2f}")
                 self.add_historical_price(estimated_price, missing_time)
 
+    def get_price_ema_percent_difference(self):
+        """
+        Get the percentage difference between the current price and the EMA.
+        """
+        if self.current_ema is None or self.current_price is None:
+            raise RuntimeError("Current price or EMA is not set.")
+        elif self.current_ema == 0:
+            raise ValueError("Current EMA is zero, cannot calculate percentage difference.")
+        else:
+            return ((self.current_price - self.current_ema) / self.current_ema) * 100
+        
+    def do_one_minute_from_close_processing(self):
+        percent_diff = self.get_price_ema_percent_difference()
+        if percent_diff < 0.2:
+            log_output(f"Selling one minute from close: Percent difference is {percent_diff:.2f}%")
+            self.perform_trade('sell')
+        else:
+            log_output(f"Buying one minute from close: Percent difference is {percent_diff:.2f}%")
+            self.perform_trade('buy')
+
+    def do_five_minute_from_close_processing(self):
+        """
+        Perform processing for the last 5 minutes before market close.
+        """
+        percent_diff = self.get_price_ema_percent_difference()
+        if percent_diff < 0.2:
+            log_output(f"Selling five minutes from close: Percent difference is {percent_diff:.2f}%")
+            self.perform_trade('sell')
+
+    def archive_logs(self):
+        today = date.today()
+        folder_name = today.strftime("%Y-%m-%d")
+        if not os.path.exists(folder_name):
+            os.makedirs(folder_name)
+        if os.path.exists(LOG_FILE):
+            shutil.move(LOG_FILE, os.path.join(folder_name, LOG_FILE))
+        if os.path.exists(PLOT_FILE):
+            shutil.move(PLOT_FILE, os.path.join(folder_name, PLOT_FILE))
 
     def begin(self):
         """
         Begin the trading bot.
         """
+        five_minute_processed = False
+        one_minute_processed = False
         while True:
-            # Check if the market is open
-            if ALPACA_API.get_clock().is_open: # NOTE - improve performance by instead stopping the bot when market is closed
+            if ALPACA_API.get_clock().is_open:
+                minutes_until_close = get_minutes_until_market_close()
                 try:
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
                     self.set_ema()
-                    self.update()
+
+                    if minutes_until_close == 1:
+                        if not one_minute_processed:
+                            self.do_one_minute_from_close_processing()
+                            one_minute_processed = True
+                    elif minutes_until_close <= 5:
+                        if not five_minute_processed:
+                            self.do_five_minute_from_close_processing()
+                            five_minute_processed = True
+                    else:
+                        self.update()
+
                 except APIError as e:
                     log_output(f"Cancelling all orders due to API Error: {e}")
                     outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
@@ -291,12 +355,13 @@ class StockBot:
                             ALPACA_API.cancel_order(order.id)
                         except Exception as e:
                             log_output(f"Error cancelling order: {e}")
-                    
 
                 time.sleep(1)  # Sleep for a second to avoid hitting the API too hard
             else:
-                time.sleep(60)
-        
+                five_minute_processed = False
+                one_minute_processed = False
+                self.archive_logs()
+                wait_for_market_open()
 
 
 def main():
@@ -306,8 +371,7 @@ def main():
             bot.begin()
             break
         else:
-            log_output("Market is closed. Waiting for market to open...")
-            time.sleep(1)
+            wait_for_market_open()
 
 
 if __name__ == "__main__":
