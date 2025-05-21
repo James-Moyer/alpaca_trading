@@ -220,10 +220,10 @@ class StockBot:
             if latest_price >= self.current_ema and self.waiting_to_buy:
                 self.perform_trade('buy')
             elif self.current_ema >= latest_price and self.waiting_to_sell:
-                if self.get_total_pl_percent() < -0.05: # TODO - remove this?
-                    log_output(f"Total PL percent is too low: {self.get_total_pl_percent()}% - not selling")
-                else:
-                    self.perform_trade('sell')
+                if self.get_total_pl_percent() < -0.05:
+                    log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
+
+                self.perform_trade('sell')
 
     def set_latest_minute_closed_price(self):
         """
