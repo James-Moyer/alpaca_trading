@@ -261,11 +261,18 @@ class StockBot:
             else:
                 time.sleep(60)
         
-        
+
 
 def main():
-    bot = StockBot(SYMBOL, log=True) 
-    bot.begin()
+    while True:
+        if ALPACA_API.get_clock().is_open:
+            bot = StockBot(SYMBOL, log=True) 
+            bot.begin()
+            break
+        else:
+            log_output("Market is closed. Waiting for market to open...")
+            time.sleep(1)
+
 
 if __name__ == "__main__":
     main()
