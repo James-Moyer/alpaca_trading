@@ -174,13 +174,25 @@ class StockBot:
         elif action == 'sell':
             if not self.waiting_to_sell:
                 raise RuntimeError("Attempting to sell while not waiting to sell.")
-            # TODO - check how bad the loss is before selling - see discord solution of manually tracking lots
- 
-            self.sell()
-            self.waiting_to_sell = False
-            self.waiting_to_buy = True
+            
+            if self.get_total_pl_percent() < -0.05:
+                log_output(f"Total PL percent is too low: {self.get_total_pl_percent()}% - not selling")
+            else:
+                self.sell()
+                self.waiting_to_sell = False
+                self.waiting_to_buy = True
         else:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
+
+    def get_total_pl_percent(self):
+        """
+        Get the total profit/loss percentage.
+        """
+        positions = ALPACA_API.list_positions()
+        for position in positions:
+            if position.symbol == self.symbol:
+                return float(position.unrealized_plpc) * 100
+        return 0.0
 
     def update(self):
         if len(self.ema_historical_prices) < EMA_PERIOD:
