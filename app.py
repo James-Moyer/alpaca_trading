@@ -1,8 +1,13 @@
+"""
+TODO:
+ - Delete previous logs at the start of the day
+ - End of day sell offs
+"""
 import os
 from datetime import datetime, timedelta
 import time, pytz
 from dotenv import load_dotenv
-from alpaca_trade_api.rest import REST, TimeFrame
+from alpaca_trade_api.rest import REST, TimeFrame, APIError
 
 # Load environment variables
 load_dotenv(override=True)
@@ -14,7 +19,6 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 EMA_PERIOD = 13
-# EMA_PERIOD_WITH_CUR_PRICE = EMA_PERIOD + 1
 EMA_SMOOOTHING_FACTOR = 2 / (EMA_PERIOD + 1)
 
 SYMBOL = "QQQ"
@@ -127,10 +131,13 @@ class StockBot:
                 limit_price=price_to_buy,
                 time_in_force='ioc'
             )
+        else:
+            log_output(f"Ignoring buy order of {num_shares} of {self.symbol}")
 
     def sell(self):
+        latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         num_shares = get_shares_held(self.symbol)
-        price_to_sell = round(self.current_price, 2)
+        price_to_sell = round(latest_price, 2)
         if num_shares > 0:
             log_output(f"Attempting to sell {num_shares} of {self.symbol} at ${price_to_sell}")
             ALPACA_API.submit_order(
@@ -141,6 +148,8 @@ class StockBot:
                 limit_price=price_to_sell,
                 time_in_force='day'
             )
+        else:
+            log_output(f"Ignoring sell order of {num_shares} of {self.symbol}")
 
     def perform_trade(self, action):
         """
@@ -177,19 +186,20 @@ class StockBot:
     def update(self):
         if len(self.ema_historical_prices) < EMA_PERIOD:
             return
-
+        
+        latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         if self.log:
-            log_output(f"{self.current_price:.2f}, {self.current_ema:.2f}", file="plot.log")
+            log_output(f"{latest_price:.2f}, {self.current_ema:.2f}", file="plot.log")
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
-            if self.current_ema > self.current_price:
+            if self.current_ema > latest_price:
                 self.waiting_to_buy = True
-            elif self.current_ema < self.current_price:
+            elif self.current_ema < latest_price:
                 self.waiting_to_sell = True
         else:
-            if self.current_price >= self.current_ema and self.waiting_to_buy:
+            if latest_price >= self.current_ema and self.waiting_to_buy:
                 self.perform_trade('buy')
-            elif self.current_ema >= self.current_price and self.waiting_to_sell:
+            elif self.current_ema >= latest_price and self.waiting_to_sell:
                 self.perform_trade('sell')
 
     def set_latest_minute_closed_price(self):
@@ -232,18 +242,19 @@ class StockBot:
 
     def fill_in_missing_prices(self, closing_price, closing_time):
         """
-        Fill in missing prices for historical closes.
+        Fill in missing prices for historical closes between the provided data and most recent.
         """
         if len(self.ema_historical_prices) == 0:
             # If it's the first price, nothing to fill in
             return
         
-        time_difference = (closing_time - self.last_minute_closed).total_seconds() / 60
+        latest_time = self.last_minute_closed
+        time_difference = (closing_time - latest_time).total_seconds() / 60
         if time_difference > 1:
             average_change = (closing_price - self.ema_historical_prices[-1]) / time_difference
             # If more than 1 minute has passed, fill in the missing prices
             for i in range(1, int(time_difference)):
-                missing_time = self.last_minute_closed + timedelta(minutes=i)
+                missing_time = latest_time + timedelta(minutes=i)
                 estimated_price = self.ema_historical_prices[-1] + (average_change * i)
                 log_output(f"Filling in missing closing price: {missing_time} - ${estimated_price:.2f}")
                 self.add_historical_price(estimated_price, missing_time)
@@ -256,10 +267,22 @@ class StockBot:
         while True:
             # Check if the market is open
             if ALPACA_API.get_clock().is_open: # NOTE - improve performance by instead stopping the bot when market is closed
-                self.set_latest_minute_closed_price()
-                self.set_current_price()
-                self.set_ema()
-                self.update()
+                try:
+                    self.set_latest_minute_closed_price()
+                    self.set_current_price()
+                    self.set_ema()
+                    self.update()
+                except APIError as e:
+                    log_output(f"Cancelling all orders due to API Error: {e}")
+                    outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
+                    for order in outstanding_orders:
+                        log_output(f"Cancelling outstanding {order.side} order found for {self.symbol}:")
+                        try:
+                            ALPACA_API.cancel_order(order.id)
+                        except Exception as e:
+                            log_output(f"Error cancelling order: {e}")
+                    
+
                 time.sleep(1)  # Sleep for a second to avoid hitting the API too hard
             else:
                 time.sleep(60)
