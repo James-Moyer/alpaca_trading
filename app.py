@@ -129,7 +129,7 @@ class StockBot:
                 side='buy',
                 type='limit',
                 limit_price=price_to_buy,
-                time_in_force='ioc'
+                time_in_force='day'
             )
         else:
             log_output(f"Ignoring buy order of {num_shares} of {self.symbol}")
@@ -170,16 +170,15 @@ class StockBot:
                 raise RuntimeError("Attempting to buy while not waiting to buy.")
             self.buy()
             self.waiting_to_buy = False
-            self.waiting_to_sell = False
+            self.waiting_to_sell = True
         elif action == 'sell':
             if not self.waiting_to_sell:
                 raise RuntimeError("Attempting to sell while not waiting to sell.")
             # TODO - check how bad the loss is before selling - see discord solution of manually tracking lots
  
-
             self.sell()
             self.waiting_to_sell = False
-            self.waiting_to_buy = False
+            self.waiting_to_buy = True
         else:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
 
@@ -192,6 +191,7 @@ class StockBot:
             log_output(f"{latest_price:.2f}, {self.current_ema:.2f}", file="plot.log")
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
+            # This is the initial state
             if self.current_ema > latest_price:
                 self.waiting_to_buy = True
             elif self.current_ema < latest_price:
