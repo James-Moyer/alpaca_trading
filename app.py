@@ -241,7 +241,7 @@ class StockBot:
         
         latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         if self.log:
-            log_output(f"{latest_price:.2f}, {self.current_ema:.2f}", file=PLOT_FILE)
+            log_output(f"{latest_price:.2f}, {self.current_ema:.2f}, {self.current_compare_ema:.2f}", file=PLOT_FILE)
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
             # This is the initial state
