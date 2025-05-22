@@ -28,8 +28,10 @@ def calculate_ema(current_price, prev_ema):
 
 def log_output(message, file=LOG_FILE):
     """Log output to a file."""
+    cst = pytz.timezone('US/Central')
     with open(file, "a") as f:
-        f.write(f"{datetime.now()} - {message}\n")
+        now_cst = datetime.now(cst)
+        f.write(f"{now_cst} - {message}\n")
 
 def get_max_quantity(symbol):
     """Get the maximum quantity of shares that can be bought."""
