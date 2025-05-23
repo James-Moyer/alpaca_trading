@@ -187,7 +187,7 @@ class StockBot:
                     side='sell',
                     type='limit',
                     limit_price=price_to_sell,
-                    time_in_force='day'
+                    time_in_force='gtc'
                 )
             elif type == 'market':
                 ALPACA_API.submit_order(
@@ -195,7 +195,7 @@ class StockBot:
                     qty=num_shares,
                     side='sell',
                     type='market',
-                    time_in_force='day'
+                    time_in_force='gtc'
                 )
         else:
             log_output(f"Ignoring sell order of {num_shares} of {self.symbol}")
@@ -252,13 +252,13 @@ class StockBot:
         else:
             if latest_price >= self.current_ema and self.waiting_to_buy:
                 if self.current_ema > self.current_compare_ema:
-                    self.perform_trade('buy', type='limit')
+                    self.perform_trade('buy', type='market')
                 else:
                     log_output(f"Not buying because current EMA is less than compare EMA: {self.current_ema} < {self.current_compare_ema}")
             elif self.current_ema >= latest_price and self.waiting_to_sell:
                 if self.get_total_pl_percent() < -0.05:
                     log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
-                self.perform_trade('sell', type='limit')
+                self.perform_trade('sell', type='market')
 
     def set_latest_minute_closed_price(self):
         """
