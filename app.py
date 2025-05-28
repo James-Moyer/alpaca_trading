@@ -14,14 +14,8 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-NUM_CLOSING_PRICES = 12
-EMA_PERIOD = NUM_CLOSING_PRICES + 1
-EMA_SMOOOTHING_FACTOR = 2 / (EMA_PERIOD + 1)
-
-# Other EMA to compare
-COMPARE_NUM_CLOSING_PRICES = 19
-COMPARE_EMA_PERIOD = COMPARE_NUM_CLOSING_PRICES + 1
-COMPARE_EMA_SMOOOTHING_FACTOR = 2 / (COMPARE_EMA_PERIOD + 1)
+PERIODS = [5, 8, 13, 20]  # EMA periods to calculate
+NUM_CLOSING_PRICES = max(PERIODS) - 1
 
 SYMBOL = "QQQ"
 
@@ -29,9 +23,13 @@ LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
 
 
-def calculate_ema(current_price, prev_ema):
+def calculate_smoothing_factor(period):
+    """Calculate the smoothing factor for EMA."""
+    return 2 / (period + 1)
+
+def calculate_ema(current_price, prev_ema, smoothing_factor):
     """Calculate EMA given current price and previous EMA."""
-    return (EMA_SMOOOTHING_FACTOR * current_price) + ((1 - EMA_SMOOOTHING_FACTOR) * prev_ema)
+    return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
 
 def log_output(message, file=LOG_FILE):
     """Log output to a file."""
@@ -97,15 +95,17 @@ class StockBot:
         self.symbol = symbol
         self.waiting_to_sell = False
         self.waiting_to_buy = False
-        self.ema_historical_prices = []
-        self.compare_ema_historical_prices = []
         self.last_minute_closed = None
         self.current_price = None
-        self.current_ema = None
-        self.current_compare_ema = None
         self.log = log
+
+        self.ema_5 = None
+        self.ema_8 = None
+        self.ema_13 = None
+        self.ema_20 = None
+
+        self.ema_historical_prices = []
         self.initialize_historical_minutes_closes()
-       
     
     def initialize_historical_minutes_closes(self):
         """
@@ -115,7 +115,7 @@ class StockBot:
         :param output_list: List to store the historical closing prices.
         :return: The timestamp of the last bar fetched.
         """
-        time_to_go_back = COMPARE_NUM_CLOSING_PRICES * 2 + 1  # Go back twice the period to ensure we have enough data
+        time_to_go_back = NUM_CLOSING_PRICES * 2 + 1  # Go back twice the max period to ensure we have enough data
         bars = get_latest_bars(self.symbol, time_to_go_back)
         log_output(f"Initializing historical closing prices for {self.symbol} for the last {time_to_go_back} minutes.")
 
@@ -135,26 +135,21 @@ class StockBot:
         Set the EMA using the historical prices.
         """
         if len(self.ema_historical_prices) == NUM_CLOSING_PRICES:
-            prices = self.ema_historical_prices + [self.current_price]
-            sma = sum(prices[:EMA_PERIOD]) / EMA_PERIOD
-            ema = sma
-            for price in prices[EMA_PERIOD:]:
-                ema = calculate_ema(price, ema)
-            self.current_ema = ema
-
-        if len(self.compare_ema_historical_prices) == COMPARE_NUM_CLOSING_PRICES:
-            prices = self.compare_ema_historical_prices + [self.current_price]
-            sma = sum(prices[:COMPARE_EMA_PERIOD]) / COMPARE_EMA_PERIOD
-            ema = sma
-            for price in prices[COMPARE_EMA_PERIOD:]:
-                ema = calculate_ema(price, ema)
-            self.current_compare_ema = ema
+            historical_prices_with_current = self.ema_historical_prices + [self.current_price]
+            for period in PERIODS:
+                smoothing_factor = calculate_smoothing_factor(period)
+                prices_for_period = historical_prices_with_current[-period:]
+                sma = sum(prices_for_period) / period
+                ema = sma
+                for price in prices_for_period[period:]:
+                    ema = calculate_ema(price, ema, smoothing_factor)
+                setattr(self, f'ema_{period}', round(ema, 2))
 
     def buy(self, type='limit'):
         num_shares = get_max_quantity(self.symbol)
         if num_shares > 0:
             if type == 'limit':
-                price_to_buy = round(self.current_ema, 2)
+                price_to_buy = round(self.ema_13, 2)
                 log_output(f"Attempting to buy {num_shares} of {self.symbol} at ${price_to_buy}")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
@@ -236,26 +231,26 @@ class StockBot:
         return 0.0
 
     def update(self):
-        if len(self.ema_historical_prices) < NUM_CLOSING_PRICES or len(self.compare_ema_historical_prices) < COMPARE_NUM_CLOSING_PRICES:
+        if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
         
         latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         if self.log:
-            log_output(f"{latest_price:.2f}, {self.current_ema:.2f}, {self.current_compare_ema:.2f}", file=PLOT_FILE)
+            log_output(f"{latest_price:.2f}, {self.ema_5:.2f} {self.ema_8} {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
             # This is the initial state
-            if self.current_ema > latest_price:
+            if self.ema_13 > latest_price:
                 self.waiting_to_buy = True
-            elif self.current_ema < latest_price:
+            elif self.ema_13 < latest_price:
                 self.waiting_to_sell = True
         else:
-            if latest_price >= self.current_ema and self.waiting_to_buy:
-                if self.current_ema > self.current_compare_ema:
+            if latest_price >= self.ema_13 and self.waiting_to_buy:
+                if self.ema_13 > self.ema_20:
                     self.perform_trade('buy', type='market')
                 else:
-                    log_output(f"Not buying because current EMA is less than compare EMA: {self.current_ema} < {self.current_compare_ema}")
-            elif self.current_ema >= latest_price and self.waiting_to_sell:
+                    log_output(f"Not buying because current EMA is less than compare EMA: {self.ema_13} < {self.ema_20}")
+            elif self.ema_13 >= latest_price and self.waiting_to_sell:
                 if self.get_total_pl_percent() < -0.05:
                     log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
                 self.perform_trade('sell', type='market')
@@ -292,17 +287,11 @@ class StockBot:
         log_output(f"Adding new closing price: ${price:.2f} from {time}")
         if len(self.ema_historical_prices) > NUM_CLOSING_PRICES:
             raise ValueError(f"Too many historical prices stored. Expected {NUM_CLOSING_PRICES} or less, got {len(self.ema_historical_prices)}.")
-        elif len(self.compare_ema_historical_prices) > COMPARE_NUM_CLOSING_PRICES:
-            raise ValueError(f"Too many compare EMA historical prices stored. Expected {COMPARE_NUM_CLOSING_PRICES} or less, got {len(self.compare_ema_historical_prices)}.")
 
         if len(self.ema_historical_prices) == NUM_CLOSING_PRICES:
             self.ema_historical_prices.pop(0)
 
-        if len(self.compare_ema_historical_prices) == COMPARE_NUM_CLOSING_PRICES:
-            self.compare_ema_historical_prices.pop(0)
-
         self.ema_historical_prices.append(price)
-        self.compare_ema_historical_prices.append(price)
         self.last_minute_closed = time
 
     def fill_in_missing_prices(self, closing_price, closing_time):
@@ -328,12 +317,12 @@ class StockBot:
         """
         Get the percentage difference between the current price and the EMA.
         """
-        if self.current_ema is None or self.current_price is None:
+        if self.ema_13 is None or self.current_price is None:
             raise RuntimeError("Current price or EMA is not set.")
-        elif self.current_ema == 0:
+        elif self.ema_13 == 0:
             raise ValueError("Current EMA is zero, cannot calculate percentage difference.")
         else:
-            return ((self.current_price - self.current_ema) / self.current_ema) * 100
+            return ((self.current_price - self.ema_13) / self.ema_13) * 100
         
     def do_one_minute_from_close_processing(self):
         percent_diff = self.get_price_ema_percent_difference()
@@ -369,6 +358,8 @@ class StockBot:
         """
         five_minute_processed = False
         one_minute_processed = False
+        minutes_until_close = get_minutes_until_market_close()
+        log_output(f"Beginning bot, minutes until market close: {minutes_until_close}")
         while True:
             if ALPACA_API.get_clock().is_open:
                 minutes_until_close = get_minutes_until_market_close()
