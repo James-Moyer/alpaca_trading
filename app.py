@@ -238,21 +238,33 @@ class StockBot:
         if self.log:
             log_output(f"{latest_price:.2f}, {self.ema_5:.2f} {self.ema_8} {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
 
+        # if not self.waiting_to_buy and not self.waiting_to_sell:
+        #     # This is the initial state
+        #     if self.ema_13 > latest_price:
+        #         self.waiting_to_buy = True
+        #     elif self.ema_13 < latest_price:
+        #         self.waiting_to_sell = True
+        # else:
+        #     if latest_price >= self.ema_13 and self.waiting_to_buy:
+        #         if self.ema_13 > self.ema_20:
+        #             self.perform_trade('buy', type='market')
+        #         else:
+        #             log_output(f"Not buying because current EMA is less than compare EMA: {self.ema_13} < {self.ema_20}")
+        #     elif self.ema_13 >= latest_price and self.waiting_to_sell:
+        #         if self.get_total_pl_percent() < -0.05:
+        #             log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
+        #         self.perform_trade('sell', type='market')
+
         if not self.waiting_to_buy and not self.waiting_to_sell:
             # This is the initial state
-            if self.ema_13 > latest_price:
-                self.waiting_to_buy = True
-            elif self.ema_13 < latest_price:
-                self.waiting_to_sell = True
+            if self.ema_5 < self.ema_8 and self.ema_5 < self.ema_13 and self.ema_5 < self.ema_20:
+                self.perform_trade('buy', type='market')
+            elif self.ema_5 > self.ema_8 and self.ema_5 > self.ema_13 and self.ema_5 > self.ema_20:
+                self.perform_trade('sell', type='market')
         else:
-            if latest_price >= self.ema_13 and self.waiting_to_buy:
-                if self.ema_13 > self.ema_20:
-                    self.perform_trade('buy', type='market')
-                else:
-                    log_output(f"Not buying because current EMA is less than compare EMA: {self.ema_13} < {self.ema_20}")
-            elif self.ema_13 >= latest_price and self.waiting_to_sell:
-                if self.get_total_pl_percent() < -0.05:
-                    log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
+            if self.ema_5 < self.ema_8 and self.ema_5 < self.ema_13 and self.ema_5 < self.ema_20 and self.waiting_to_buy:
+                self.perform_trade('buy', type='market')
+            elif self.ema_5 > self.ema_8 and self.ema_5 > self.ema_13 and self.ema_5 > self.ema_20 and self.waiting_to_sell:
                 self.perform_trade('sell', type='market')
 
     def set_latest_minute_closed_price(self):
