@@ -14,7 +14,7 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-PERIODS = [5, 8, 13, 20]  # EMA periods to calculate
+PERIODS = [3, 5, 8, 13, 20]  # EMA periods to calculate
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
 SYMBOL = "QQQ"
@@ -99,6 +99,7 @@ class StockBot:
         self.current_price = None
         self.log = log
 
+        self.ema_3 = None
         self.ema_5 = None
         self.ema_8 = None
         self.ema_13 = None
@@ -236,7 +237,7 @@ class StockBot:
         
         latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         if self.log:
-            log_output(f"{latest_price:.2f}, {self.ema_5:.2f} {self.ema_8} {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
+            log_output(f"{latest_price:.2f}, {self.ema_3:.2f}, {self.ema_5:.2f}, {self.ema_8}, {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
 
         # if not self.waiting_to_buy and not self.waiting_to_sell:
         #     # This is the initial state
