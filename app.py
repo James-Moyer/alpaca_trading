@@ -21,6 +21,7 @@ SYMBOL = "QQQ"
 
 LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
+TRADES_FILE = "trades.log"
 
 
 def calculate_smoothing_factor(period):
@@ -31,12 +32,15 @@ def calculate_ema(current_price, prev_ema, smoothing_factor):
     """Calculate EMA given current price and previous EMA."""
     return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
 
-def log_output(message, file=LOG_FILE):
+def log_output(message, file=LOG_FILE, log_time=True):
     """Log output to a file."""
     cst = pytz.timezone('US/Central')
     with open(file, "a") as f:
-        now_cst = datetime.now(cst)
-        f.write(f"{now_cst} - {message}\n")
+        if log_time:
+            now_cst = datetime.now(cst)
+            f.write(f"{now_cst} - {message}\n")
+        else:
+            f.write(f"{message}\n")
 
 def get_max_quantity(symbol):
     """Get the maximum quantity of shares that can be bought."""
@@ -107,6 +111,40 @@ def wait_for_market_open():
     log_output(f"Market is closed. Waiting for market to open in {time_until_open} minutes.")
     while not ALPACA_API.get_clock().is_open:
         time.sleep(1)
+
+def get_orders_for_day(symbol, day=None):
+    """
+    Get all orders for a symbol on a given day.
+    :param symbol: Stock symbol (e.g., "QQQ")
+    :param day: datetime.date object (defaults to today)
+    :return: List of dicts with filled price (if applicable) and time
+    """
+    if day is None:
+        day = datetime.now(pytz.UTC).date()
+    start = datetime.combine(day, datetime.min.time()).replace(tzinfo=pytz.UTC)
+    end = start + timedelta(days=1)
+
+    orders = ALPACA_API.list_orders(
+        status='all',
+        after=start.isoformat(),
+        until=end.isoformat(),
+        symbols=[symbol]
+    )
+    order_data = []
+    for order in orders:
+        filled_price = order.filled_avg_price if order.filled_avg_price else None
+        cst = pytz.timezone('US/Central')
+        submitted_time_cst = order.submitted_at.astimezone(cst) if order.submitted_at else None
+        filled_time_cst = order.filled_at.astimezone(cst) if order.filled_at else None
+        order_data.append({
+            'side': order.side,
+            'submitted_time': submitted_time_cst,
+            'filled_time': filled_time_cst,
+            'filled_price': filled_price,
+            'symbol': order.symbol,
+            'qty': order.qty,
+        })
+    return reversed(order_data)
 
 
 class StockBot:
@@ -436,6 +474,8 @@ class StockBot:
             shutil.move(LOG_FILE, os.path.join(folder_name, LOG_FILE))
         if os.path.exists(PLOT_FILE):
             shutil.move(PLOT_FILE, os.path.join(folder_name, PLOT_FILE))
+        if os.path.exists(TRADES_FILE):
+            shutil.move(TRADES_FILE, os.path.join(folder_name, TRADES_FILE))
 
 
     def begin(self):
@@ -479,6 +519,10 @@ class StockBot:
             else:
                 five_minute_processed = False
                 one_minute_processed = False
+                # Log the trades
+                orders = get_orders_for_day(self.symbol)
+                for order in orders:
+                    log_output(f"{order['submitted_time']}, ___, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
                 self.archive_logs()
                 wait_for_market_open()
 
