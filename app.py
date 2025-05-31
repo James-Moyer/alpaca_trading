@@ -82,6 +82,25 @@ def get_minutes_until_market_close():
     time_until_close = (next_closing_time - now).total_seconds() / 60
     return ceil(time_until_close)
 
+def get_minutes_since_market_open():
+    # Get today's date in YYYY-MM-DD format
+    today_str = datetime.now(pytz.UTC).strftime('%Y-%m-%d')
+    # Get today's calendar entry
+    calendar = ALPACA_API.get_calendar(start=today_str, end=today_str)
+    if not calendar:
+        raise RuntimeError("No market calendar data for today.")
+    market_open = calendar[0].open  # e.g., '09:30'
+    # Combine today's date with market open time
+    market_open_dt = datetime.strptime(f"{today_str} {market_open}", "%Y-%m-%d %H:%M")
+    # Localize to US/Eastern (market time zone)
+    eastern = pytz.timezone('US/Eastern')
+    market_open_dt = eastern.localize(market_open_dt)
+    # Get current time in US/Eastern
+    now_eastern = datetime.now(eastern)
+    # Calculate minutes since open
+    minutes_since_open = (now_eastern - market_open_dt).total_seconds() / 60
+    return int(minutes_since_open)
+
 def wait_for_market_open():
     """Wait for the market to open."""
     time_until_open = get_minutes_until_market_open()
@@ -99,6 +118,12 @@ class StockBot:
         self.current_price = None
         self.log = log
 
+        # These track consecutive ticks relative to the EMA
+        self.num_ticks_stock_gte_13_ema = 0
+        self.num_ticks_stock_gt_13_ema = 0
+        self.num_ticks_stock_lt_13_ema = 0
+        self.num_ticks_stock_lt_8_ema = 0
+
         self.ema_3 = None
         self.ema_5 = None
         self.ema_8 = None
@@ -108,6 +133,7 @@ class StockBot:
         self.ema_historical_prices = []
         self.initialize_historical_minutes_closes()
     
+
     def initialize_historical_minutes_closes(self):
         """
         Initialize the historical closing prices for the last 'period' minutes.
@@ -131,6 +157,7 @@ class StockBot:
         
         log_output(f"Finished initializing historical closing prices for {self.symbol}.")
 
+
     def set_ema(self):
         """
         Set the EMA using the historical prices.
@@ -145,6 +172,7 @@ class StockBot:
                 for price in prices_for_period[period:]:
                     ema = calculate_ema(price, ema, smoothing_factor)
                 setattr(self, f'ema_{period}', round(ema, 2))
+
 
     def buy(self, type='limit'):
         num_shares = get_max_quantity(self.symbol)
@@ -171,11 +199,12 @@ class StockBot:
         else:
             log_output(f"Ignoring buy order of {num_shares} of {self.symbol}")
 
+
     def sell(self, type='limit'):
         num_shares = get_shares_held(self.symbol)
         if num_shares > 0:
             if type == 'limit':
-                price_to_sell = round(self.current_price, 2) # TODO self.current_price or self.ema_historical_prices[-1]
+                price_to_sell = round(self.current_price, 2)
                 log_output(f"Attempting to sell {num_shares} of {self.symbol} at ${price_to_sell}")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
@@ -195,6 +224,7 @@ class StockBot:
                 )
         else:
             log_output(f"Ignoring sell order of {num_shares} of {self.symbol}")
+
 
     def perform_trade(self, action, type='limit'):
         """
@@ -221,6 +251,7 @@ class StockBot:
         else:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
 
+
     def get_total_pl_percent(self):
         """
         Get the total profit/loss percentage.
@@ -231,46 +262,80 @@ class StockBot:
                 return float(position.unrealized_plpc) * 100
         return 0.0
 
+
+    def update_consecutive_ticks(self):
+        """
+        Update the consecutive tick counters based on the current price and EMA.
+        """
+        if self.current_price is None or self.ema_13 is None or self.ema_8 is None:
+            log_output("Current price or EMA is not set, skipping consecutive tick update.")
+            return
+        
+        if self.current_price >= self.ema_13:
+            self.num_ticks_stock_gte_13_ema += 1
+            self.num_ticks_stock_lt_13_ema = 0
+            if self.current_price > self.ema_13:
+                self.num_ticks_stock_gt_13_ema += 1
+        else:
+            self.num_ticks_stock_gte_13_ema = 0
+            self.num_ticks_stock_gt_13_ema = 0
+            self.num_ticks_stock_lt_13_ema += 1
+
+        if self.current_price < self.ema_8:
+            self.num_ticks_stock_lt_8_ema += 1
+        else:
+            self.num_ticks_stock_lt_8_ema = 0
+
+
+    def check_buy_condition(self):
+        """
+        Returns true if the buy conditions are met, false otherwise
+        """
+        if self.num_ticks_stock_gte_13_ema >= 7 and self.num_ticks_stock_gt_13_ema >= 2:
+            if get_minutes_since_market_open() >= 5:
+                return True
+            else:
+                log_output(f"Not enough time since market open to buy: {get_minutes_since_market_open()} minutes")
+        
+        return False
+
+
+    def check_sell_condition(self):
+        """
+        Returns true if the sell conditions are met, false otherwise
+        """
+        if self.num_ticks_stock_lt_13_ema >= 2 or self.num_ticks_stock_lt_8_ema >= 2:
+            if self.get_total_pl_percent() < -0.05:
+                log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
+            return True
+        
+        return False
+
+
     def update(self):
         if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
         
-        latest_price = self.current_price # TODO self.current_price or self.ema_historical_prices[-1]
         if self.log:
-            log_output(f"{latest_price:.2f}, {self.ema_3:.2f}, {self.ema_5:.2f}, {self.ema_8}, {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
+            log_output(f"{self.current_price:.2f}, {self.ema_3:.2f}, {self.ema_5:.2f}, {self.ema_8}, {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
 
-        # if not self.waiting_to_buy and not self.waiting_to_sell:
-        #     # This is the initial state
-        #     if self.ema_13 > latest_price:
-        #         self.waiting_to_buy = True
-        #     elif self.ema_13 < latest_price:
-        #         self.waiting_to_sell = True
-        # else:
-        #     if latest_price >= self.ema_13 and self.waiting_to_buy:
-        #         if self.ema_13 > self.ema_20:
-        #             self.perform_trade('buy', type='market')
-        #         else:
-        #             log_output(f"Not buying because current EMA is less than compare EMA: {self.ema_13} < {self.ema_20}")
-        #     elif self.ema_13 >= latest_price and self.waiting_to_sell:
-        #         if self.get_total_pl_percent() < -0.05:
-        #             log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
-        #         self.perform_trade('sell', type='market')
+        self.update_consecutive_ticks()
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
-            # This is the initial state
-            if self.ema_5 < self.ema_8 and self.ema_5 < self.ema_13 and self.ema_5 < self.ema_20:
-                self.perform_trade('buy', type='market')
-            elif self.ema_5 > self.ema_8 and self.ema_5 > self.ema_13 and self.ema_5 > self.ema_20:
-                self.perform_trade('sell', type='market')
-        else:
-            if self.ema_5 < self.ema_8 and self.ema_5 < self.ema_13 and self.ema_5 < self.ema_20 and self.waiting_to_buy:
-                self.perform_trade('buy', type='market')
-            elif self.ema_5 > self.ema_8 and self.ema_5 > self.ema_13 and self.ema_5 > self.ema_20 and self.waiting_to_sell:
-                self.perform_trade('sell', type='market')
+            if get_shares_held(self.symbol) > 0:
+                self.waiting_to_sell = True
+            else:
+                self.waiting_to_buy = True
+
+        if self.waiting_to_buy and self.check_buy_condition():
+            self.perform_trade('buy', type='market')
+        elif self.waiting_to_sell and self.check_sell_condition():
+            self.perform_trade('sell', type='market')
+
 
     def set_latest_minute_closed_price(self):
         """
-        Get the latest closed price for a symbol.
+        Sets the latest closed price (by minute) for a symbol.
         """
         if not ALPACA_API.get_clock().is_open:
             raise RuntimeError("Market is closed.")
@@ -286,12 +351,14 @@ class StockBot:
         else:
             log_output(f"No bars found for {self.symbol} between {five_minutes_ago} and {now}.")
 
+
     def set_current_price(self):
         """
         Set the current price of the stock.
         """
         current_quote = ALPACA_API.get_latest_quote(self.symbol)
         self.current_price = current_quote.ask_price
+
 
     def add_historical_price(self, price, time):
         """
@@ -306,6 +373,7 @@ class StockBot:
 
         self.ema_historical_prices.append(price)
         self.last_minute_closed = time
+
 
     def fill_in_missing_prices(self, closing_price, closing_time):
         """
@@ -326,6 +394,7 @@ class StockBot:
                 log_output(f"Filling in missing closing price: {missing_time} - ${estimated_price:.2f}")
                 self.add_historical_price(estimated_price, missing_time)
 
+
     def get_price_ema_percent_difference(self):
         """
         Get the percentage difference between the current price and the EMA.
@@ -337,6 +406,7 @@ class StockBot:
         else:
             return ((self.current_price - self.ema_13) / self.ema_13) * 100
         
+
     def do_one_minute_from_close_processing(self):
         percent_diff = self.get_price_ema_percent_difference()
         if percent_diff < 0.2:
@@ -345,6 +415,7 @@ class StockBot:
         else:
             log_output(f"Buying one minute from close: Percent difference is {percent_diff:.2f}%")
             self.perform_trade('buy', type='market')
+
 
     def do_five_minute_from_close_processing(self):
         """
@@ -355,6 +426,7 @@ class StockBot:
             log_output(f"Selling five minutes from close: Percent difference is {percent_diff:.2f}%")
             self.perform_trade('sell', type='market')
 
+
     def archive_logs(self):
         today = date.today()
         folder_name = today.strftime("%Y-%m-%d")
@@ -364,6 +436,7 @@ class StockBot:
             shutil.move(LOG_FILE, os.path.join(folder_name, LOG_FILE))
         if os.path.exists(PLOT_FILE):
             shutil.move(PLOT_FILE, os.path.join(folder_name, PLOT_FILE))
+
 
     def begin(self):
         """
