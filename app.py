@@ -1,6 +1,7 @@
 import os, shutil, time, pytz
 from datetime import datetime, timedelta, date
-from math import ceil
+from zoneinfo import ZoneInfo
+from math import ceil, floor
 from dotenv import load_dotenv
 from alpaca_trade_api.rest import REST, TimeFrame, APIError
 
@@ -86,24 +87,28 @@ def get_minutes_until_market_close():
     time_until_close = (next_closing_time - now).total_seconds() / 60
     return ceil(time_until_close)
 
-def get_minutes_since_market_open():
-    # Get today's date in YYYY-MM-DD format
-    today_str = datetime.now(pytz.UTC).strftime('%Y-%m-%d')
+def get_minutes_from_market_open(day_str=None):
+    """
+    day_str: YYYY-MM-DD format string or None for today.
+    """
+    eastern_tz = ZoneInfo("America/New_York")
+
+    if day_str is None:
+        day_str = datetime.now(pytz.UTC).astimezone(eastern_tz).strftime('%Y-%m-%d')
+
     # Get today's calendar entry
-    calendar = ALPACA_API.get_calendar(start=today_str, end=today_str)
+    calendar = ALPACA_API.get_calendar(start=day_str, end=day_str)
     if not calendar:
         raise RuntimeError("No market calendar data for today.")
+    
     market_open = calendar[0].open  # e.g., '09:30'
-    # Combine today's date with market open time
-    market_open_dt = datetime.strptime(f"{today_str} {market_open}", "%Y-%m-%d %H:%M")
-    # Localize to US/Eastern (market time zone)
-    eastern = pytz.timezone('US/Eastern')
-    market_open_dt = eastern.localize(market_open_dt)
-    # Get current time in US/Eastern
-    now_eastern = datetime.now(eastern)
-    # Calculate minutes since open
-    minutes_since_open = (now_eastern - market_open_dt).total_seconds() / 60
-    return int(minutes_since_open)
+    market_open_datetime = datetime.strptime(f"{day_str} {market_open}", '%Y-%m-%d %H:%M:%S')
+    market_open_datetime = market_open_datetime.replace(tzinfo=eastern_tz) # Make it timezone-aware
+
+    now_et = datetime.now(eastern_tz)
+    minutes_since_open = (now_et - market_open_datetime).total_seconds() / 60
+
+    return floor(minutes_since_open)
 
 def wait_for_market_open():
     """Wait for the market to open."""
@@ -330,10 +335,10 @@ class StockBot:
         Returns true if the buy conditions are met, false otherwise
         """
         if self.num_ticks_stock_gte_13_ema >= 7 and self.num_ticks_stock_gt_13_ema >= 2:
-            if get_minutes_since_market_open() >= 5:
+            if get_minutes_from_market_open() >= 5:
                 return True
             else:
-                log_output(f"Not enough time since market open to buy: {get_minutes_since_market_open()} minutes")
+                log_output(f"Not enough time since market open to buy: {get_minutes_from_market_open()} minutes")
         
         return False
 
