@@ -232,6 +232,7 @@ class StockBot:
                     time_in_force='day'
                 )
             elif type == 'market':
+                log_output(f"Attempting to buy {num_shares} of {self.symbol} at market price")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
                     qty=num_shares,
@@ -258,6 +259,7 @@ class StockBot:
                     time_in_force='gtc'
                 )
             elif type == 'market':
+                log_output(f"Attempting to sell {num_shares} of {self.symbol} at market price")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
                     qty=num_shares,
@@ -334,7 +336,7 @@ class StockBot:
         """
         Returns true if the buy conditions are met, false otherwise
         """
-        if self.num_ticks_stock_gte_13_ema >= 7 and self.num_ticks_stock_gt_13_ema >= 2:
+        if self.num_ticks_stock_gte_13_ema == 7 and self.num_ticks_stock_gt_13_ema >= 2:
             if get_minutes_from_market_open() >= 5:
                 return True
             else:
