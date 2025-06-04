@@ -341,7 +341,7 @@ class StockBot:
         """
         Returns true if the buy conditions are met, false otherwise
         """
-        if self.num_ticks_stock_gte_13_ema == 7 and self.num_ticks_stock_gt_13_ema >= 2:
+        if self.num_ticks_stock_gt_13_ema == 7:
             if get_minutes_from_market_open() >= 5:
                 return True
             else:
