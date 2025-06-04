@@ -33,13 +33,24 @@ def calculate_ema(current_price, prev_ema, smoothing_factor):
     """Calculate EMA given current price and previous EMA."""
     return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
 
+def build_plot_header():
+    """Build the header for the plot file."""
+    header = "Time, Stock"
+    for period in PERIODS:
+        header += f", {period} EMA"
+    return header
+
+def build_trades_header():
+    """Build the header for trades log."""
+    return "submitted time, submitted price, filled time, filled price, action, symbol, shares"
+
 def log_output(message, file=LOG_FILE, log_time=True):
     """Log output to a file."""
     cst = pytz.timezone('US/Central')
     with open(file, "a") as f:
         if log_time:
             now_cst = datetime.now(cst)
-            f.write(f"{now_cst} - {message}\n")
+            f.write(f"{now_cst}, {message}\n")
         else:
             f.write(f"{message}\n")
 
@@ -168,7 +179,7 @@ class StockBot:
 
         # These track consecutive ticks relative to the EMA
         self.num_ticks_stock_gte_13_ema = 0
-        self.num_ticks_stock_gt_13_ema = 0
+        self.num_ticks_stock_gt_13_ema_since_cross = 0
         self.num_ticks_stock_lt_13_ema = 0
         self.num_ticks_stock_lt_8_ema = 0
 
@@ -325,10 +336,10 @@ class StockBot:
             self.num_ticks_stock_gte_13_ema += 1
             self.num_ticks_stock_lt_13_ema = 0
             if self.current_price > self.ema_13:
-                self.num_ticks_stock_gt_13_ema += 1
+                self.num_ticks_stock_gt_13_ema_since_cross += 1
         else:
             self.num_ticks_stock_gte_13_ema = 0
-            self.num_ticks_stock_gt_13_ema = 0
+            self.num_ticks_stock_gt_13_ema_since_cross = 0
             self.num_ticks_stock_lt_13_ema += 1
 
         if self.current_price < self.ema_8:
@@ -341,7 +352,7 @@ class StockBot:
         """
         Returns true if the buy conditions are met, false otherwise
         """
-        if self.num_ticks_stock_gt_13_ema == 7:
+        if self.num_ticks_stock_gt_13_ema_since_cross >= 2 and self.num_ticks_stock_gt_13_ema_since_cross == 7:
             if get_minutes_from_market_open() >= 5:
                 return True
             else:
@@ -531,11 +542,17 @@ class StockBot:
             else:
                 five_minute_processed = False
                 one_minute_processed = False
+                
                 # Log the trades
                 orders = get_orders_for_day(self.symbol)
                 for order in orders:
-                    log_output(f"{order['submitted_time']}, ___, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
+                    log_output(f"{order['submitted_time']}, \"\", {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
                 self.archive_logs()
+
+                # Log headers for new logs
+                log_output(build_plot_header(), file=PLOT_FILE, log_time=False)
+                log_output(build_trades_header(), file=TRADES_FILE, log_time=False)
+
                 wait_for_market_open()
 
 
