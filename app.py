@@ -121,20 +121,25 @@ def get_orders_for_day(symbol, day=None):
     """
     Get all orders for a symbol on a given day.
     :param symbol: Stock symbol (e.g., "QQQ")
-    :param day: datetime.date object (defaults to today)
+    :param day: datetime.date object (defaults to today) in ET
     :return: List of dicts with filled price (if applicable) and time
     """
-    if day is None:
-        day = datetime.now(pytz.UTC).date()
-    start = datetime.combine(day, datetime.min.time()).replace(tzinfo=pytz.UTC)
-    end = start + timedelta(days=1)
+    eastern_tz = ZoneInfo("America/New_York")
 
+    if day is None:
+        # use eastern timezone
+        day = datetime.now(eastern_tz).date()
+
+    start = datetime.combine(day, datetime.min.time(), tzinfo=eastern_tz)
+    end = start + timedelta(days=1)
     orders = ALPACA_API.list_orders(
         status='all',
         after=start.isoformat(),
         until=end.isoformat(),
-        symbols=[symbol]
+        symbols=[symbol],
+        limit=1000  # Adjust limit as needed
     )
+
     order_data = []
     for order in orders:
         filled_price = order.filled_avg_price if order.filled_avg_price else None
@@ -349,7 +354,7 @@ class StockBot:
         """
         Returns true if the sell conditions are met, false otherwise
         """
-        if self.num_ticks_stock_lt_13_ema >= 2 or self.num_ticks_stock_lt_8_ema >= 2:
+        if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2:
             if self.get_total_pl_percent() < -0.05:
                 log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
             return True
