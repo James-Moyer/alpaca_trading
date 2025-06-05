@@ -15,7 +15,7 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-PERIODS = [3, 5, 8, 13, 20]  # EMA periods to calculate
+PERIODS = [3, 5, 8, 13, 20, 30, 50]  # EMA periods to calculate
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
 SYMBOL = "QQQ"
@@ -188,6 +188,8 @@ class StockBot:
         self.ema_8 = None
         self.ema_13 = None
         self.ema_20 = None
+        self.ema_30 = None
+        self.ema_50 = None
 
         self.ema_historical_prices = []
         self.initialize_historical_minutes_closes()
@@ -378,7 +380,7 @@ class StockBot:
             return
         
         if self.log:
-            log_output(f"{self.current_price:.2f}, {self.ema_3:.2f}, {self.ema_5:.2f}, {self.ema_8}, {self.ema_13:.2f}, {self.ema_20:.2f}", file=PLOT_FILE)
+            log_output(f"{self.current_price:.2f}, {self.ema_3:.2f}, {self.ema_5:.2f}, {self.ema_8}, {self.ema_13:.2f}, {self.ema_20:.2f}, {self.ema_30:.2f}, {self.ema_50:.2f}", file=PLOT_FILE)
 
         self.update_consecutive_ticks()
 
