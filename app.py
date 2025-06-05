@@ -1,3 +1,19 @@
+"""
+Steps for running on server:
+1. kill existing process (if running): 
+    ps aux | grep python
+    kill <PID>
+2. set .env variables:
+    vim .env
+    dd to delete existing lines, then insert new lines with:
+    i
+    control shift v
+3. start the virtual environment:
+    source alpaca-env/bin/activate
+4. run the script as a background process:
+    nohup python app.py &
+"""
+
 import os, shutil, time, pytz
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
@@ -177,11 +193,15 @@ class StockBot:
         self.current_price = None
         self.log = log
 
-        # These track consecutive ticks relative to the EMA
+        self.crossed_ema_20 = False
+        self.num_ticks_stock_gt_20_ema = 0
+        self.num_ticks_stock_lt_20_ema = 0
         self.num_ticks_stock_gte_13_ema = 0
         self.num_ticks_stock_gt_13_ema_since_cross = 0
         self.num_ticks_stock_lt_13_ema = 0
         self.num_ticks_stock_lt_8_ema = 0
+
+        self.blocking_timer_expiration = None # a datetime when the blocking timer expires
 
         self.ema_3 = None
         self.ema_5 = None
@@ -349,6 +369,25 @@ class StockBot:
         else:
             self.num_ticks_stock_lt_8_ema = 0
 
+        if self.current_price > self.ema_20:
+            self.num_ticks_stock_gt_20_ema += 1
+            if self.num_ticks_stock_lt_20_ema > 0:
+                self.crossed_ema_20 = True
+                self.num_ticks_stock_lt_20_ema = 0
+            else:
+                self.crossed_ema_20 = False  
+        elif self.current_price < self.ema_20:
+            self.num_ticks_stock_lt_20_ema += 1
+            if self.num_ticks_stock_gt_20_ema > 0:
+                self.crossed_ema_20 = True
+                self.num_ticks_stock_gt_20_ema = 0
+            else:
+                self.crossed_ema_20 = False
+        else:
+            self.num_ticks_stock_gt_20_ema = 0
+            self.num_ticks_stock_lt_20_ema = 0
+            self.crossed_ema_20 = True
+
 
     def check_buy_condition(self):
         """
@@ -356,9 +395,13 @@ class StockBot:
         """
         if self.num_ticks_stock_gt_13_ema_since_cross >= 2 and self.num_ticks_stock_gt_13_ema_since_cross == 7:
             if get_minutes_from_market_open() >= 5:
+                # Check if the blocking timer is active
+                if self.blocking_timer_expiration and datetime.now(ZoneInfo("UTC")) < self.blocking_timer_expiration:
+                    log_output(f"Blocking timer active. Cannot buy.")
+                    return False
                 return True
             else:
-                log_output(f"Not enough time since market open to buy: {get_minutes_from_market_open()} minutes")
+                log_output(f"Not enough time since market open to buy: {get_minutes_from_market_open()} minutes since open.")
         
         return False
 
@@ -375,20 +418,53 @@ class StockBot:
         return False
 
 
+    def log_price_data(self):
+        """
+        Log the current price and EMA data.
+        """
+        if self.log:
+            log_str = f"{self.current_price:.2f}, "
+            for period in PERIODS:
+                ema_value = getattr(self, f'ema_{period}', None)
+                if ema_value is None:
+                    return
+                log_str += f"{ema_value:.2f}, "
+            log_str = log_str.rstrip(", ")
+            log_output(log_str, file=PLOT_FILE)
+            
+
+    def set_initial_conditions(self):
+        """
+        Declare whether we're waiting to buy or sell based on current holdings.
+        """
+        if get_shares_held(self.symbol) > 0:
+            self.waiting_to_sell = True
+        else:
+            self.waiting_to_buy = True
+
+
+    def set_blocking_timer(self):
+        """
+        Set a blocking timer for 30 seconds after crossing EMA 20.
+        """
+        self.blocking_timer_expiration = datetime.now(ZoneInfo("UTC")) + timedelta(seconds=30)
+        # Convert to Central Time for logging
+        logging_time = self.blocking_timer_expiration.astimezone(ZoneInfo("America/Chicago"))
+        log_output(f"Blocking timer set until {logging_time.isoformat()}")
+
+
     def update(self):
         if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
         
-        if self.log:
-            log_output(f"{self.current_price:.2f}, {self.ema_3:.2f}, {self.ema_5:.2f}, {self.ema_8}, {self.ema_13:.2f}, {self.ema_20:.2f}, {self.ema_30:.2f}, {self.ema_50:.2f}", file=PLOT_FILE)
-
+        self.log_price_data()
         self.update_consecutive_ticks()
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
-            if get_shares_held(self.symbol) > 0:
-                self.waiting_to_sell = True
-            else:
-                self.waiting_to_buy = True
+            self.set_initial_conditions()
+
+        if self.crossed_ema_20:
+            self.set_blocking_timer()
 
         if self.waiting_to_buy and self.check_buy_condition():
             self.perform_trade('buy', type='market')
