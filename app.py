@@ -31,7 +31,7 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-PERIODS = [3, 5, 8, 13, 20, 30, 50]  # EMA periods to calculate
+PERIODS = [3, 5, 8, 13, 20]  # EMA periods to calculate
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
 SYMBOL = "QQQ"
@@ -97,6 +97,16 @@ def get_latest_bars(symbol, minutes):
     if not bars:
         return []
     return bars
+
+def get_minutes_since(utc_datetime: datetime):
+    """
+    Get the number of minutes since a given UTC datetime.
+    :param utc_datetime: A datetime object in UTC.
+    :return: Number of minutes since the given datetime.
+    """
+    now = datetime.now(ZoneInfo("UTC"))
+    time_difference = now - utc_datetime
+    return ceil(time_difference.total_seconds() / 60)
 
 def get_minutes_until_market_open():
     """Get the time until the market opens."""
@@ -183,6 +193,22 @@ def get_orders_for_day(symbol, day=None):
         })
     return reversed(order_data)
 
+def best_fit_slope(y_values):
+    n = len(y_values)
+    x_values = list(range(n))  # assume x = 0, 1, 2, ..., n-1
+
+    x_mean = sum(x_values) / n
+    y_mean = sum(y_values) / n
+
+    numerator = sum((x - x_mean) * (y - y_mean) for x, y in zip(x_values, y_values))
+    denominator = sum((x - x_mean) ** 2 for x in x_values)
+
+    if denominator == 0:
+        return 0  # avoid division by zero for constant or single-point input
+
+    slope = numerator / denominator
+    return slope
+
 
 class StockBot:
     def __init__(self, symbol, log=False):
@@ -200,16 +226,17 @@ class StockBot:
         self.num_ticks_stock_gt_13_ema_since_cross = 0
         self.num_ticks_stock_lt_13_ema = 0
         self.num_ticks_stock_lt_8_ema = 0
+        self.num_ticks_stock_lt_5_ema = 0
+        self.num_ticks_stock_lt_3_ema = 0
 
-        self.blocking_timer_expiration = None # a datetime when the blocking timer expires
+        self.inverse_timer_expiration = None # a datetime when the inverse timer expires
+        self.last_buy_time = None # a datetime when the last buy was made
 
         self.ema_3 = None
         self.ema_5 = None
         self.ema_8 = None
         self.ema_13 = None
         self.ema_20 = None
-        self.ema_30 = None
-        self.ema_50 = None
 
         self.ema_historical_prices = []
         self.initialize_historical_minutes_closes()
@@ -327,6 +354,7 @@ class StockBot:
             self.buy(type=type)
             self.waiting_to_buy = False
             self.waiting_to_sell = True
+            self.last_buy_time = datetime.now(ZoneInfo("UTC"))
         elif action == 'sell':
             self.sell(type=type)
             self.waiting_to_sell = False
@@ -346,29 +374,7 @@ class StockBot:
         return 0.0
 
 
-    def update_consecutive_ticks(self):
-        """
-        Update the consecutive tick counters based on the current price and EMA.
-        """
-        if self.current_price is None or self.ema_13 is None or self.ema_8 is None:
-            log_output("Current price or EMA is not set, skipping consecutive tick update.")
-            return
-        
-        if self.current_price >= self.ema_13:
-            self.num_ticks_stock_gte_13_ema += 1
-            self.num_ticks_stock_lt_13_ema = 0
-            if self.current_price > self.ema_13:
-                self.num_ticks_stock_gt_13_ema_since_cross += 1
-        else:
-            self.num_ticks_stock_gte_13_ema = 0
-            self.num_ticks_stock_gt_13_ema_since_cross = 0
-            self.num_ticks_stock_lt_13_ema += 1
-
-        if self.current_price < self.ema_8:
-            self.num_ticks_stock_lt_8_ema += 1
-        else:
-            self.num_ticks_stock_lt_8_ema = 0
-
+    def _set_ema_20_ticks(self):
         if self.current_price > self.ema_20:
             self.num_ticks_stock_gt_20_ema += 1
             if self.num_ticks_stock_lt_20_ema > 0:
@@ -389,16 +395,70 @@ class StockBot:
             self.crossed_ema_20 = True
 
 
+    def _set_ema_13_ticks(self):
+        if self.current_price >= self.ema_13:
+            self.num_ticks_stock_gte_13_ema += 1
+            self.num_ticks_stock_lt_13_ema = 0
+            if self.current_price > self.ema_13:
+                self.num_ticks_stock_gt_13_ema_since_cross += 1
+        else:
+            self.num_ticks_stock_gte_13_ema = 0
+            self.num_ticks_stock_gt_13_ema_since_cross = 0
+            self.num_ticks_stock_lt_13_ema += 1
+
+
+    def _set_ema_8_ticks(self):
+        if self.current_price < self.ema_8:
+            self.num_ticks_stock_lt_8_ema += 1
+        else:
+            self.num_ticks_stock_lt_8_ema = 0
+
+
+    def _set_ema_5_ticks(self):
+        if self.current_price < self.ema_5:
+            self.num_ticks_stock_lt_5_ema += 1
+        else:
+            self.num_ticks_stock_lt_5_ema = 0
+
+
+    def _set_ema_3_ticks(self):
+        if self.current_price < self.ema_3:
+            self.num_ticks_stock_lt_3_ema += 1
+        else:
+            self.num_ticks_stock_lt_3_ema = 0
+
+
+    def update_consecutive_ticks(self):
+        """
+        Update the consecutive tick counters based on the current price and EMA.
+        """
+        if self.current_price is None or self.ema_20 is None or self.ema_13 is None or self.ema_8 is None or self.ema_5 is None or self.ema_3 is None:
+            log_output("Current price or EMA is not set, skipping consecutive tick update.")
+            return
+        
+        self._set_ema_20_ticks()
+        self._set_ema_13_ticks()
+        self._set_ema_8_ticks()
+        self._set_ema_5_ticks()
+        self._set_ema_3_ticks()
+
+
+    def is_inverse_timer_active(self):
+        """
+        Check if the inverse timer is active.
+        Returns True if the timer is active, False otherwise.
+        """
+        if self.inverse_timer_expiration and datetime.now(ZoneInfo("UTC")) < self.inverse_timer_expiration:
+            return True
+        return False
+
+
     def check_buy_condition(self):
         """
         Returns true if the buy conditions are met, false otherwise
         """
         if self.num_ticks_stock_gt_13_ema_since_cross >= 2 and self.num_ticks_stock_gt_13_ema_since_cross == 7:
             if get_minutes_from_market_open() >= 5:
-                # Check if the blocking timer is active
-                if self.blocking_timer_expiration and datetime.now(ZoneInfo("UTC")) < self.blocking_timer_expiration:
-                    log_output(f"Blocking timer active. Cannot buy.")
-                    return False
                 return True
             else:
                 log_output(f"Not enough time since market open to buy: {get_minutes_from_market_open()} minutes since open.")
@@ -410,11 +470,20 @@ class StockBot:
         """
         Returns true if the sell conditions are met, false otherwise
         """
-        if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2:
-            if self.get_total_pl_percent() < -0.05:
-                log_output(f"WARNING - Total PL percent is low while selling: {self.get_total_pl_percent()}%")
-            return True
-        
+        minutes_since_buy = get_minutes_since(self.last_buy_time) if self.last_buy_time else None
+
+        if minutes_since_buy is None or minutes_since_buy >= 3:
+            if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2:            
+                return True
+            
+        elif minutes_since_buy == 2:
+            if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2 or self.num_ticks_stock_lt_5_ema == 2:
+                return True
+            
+        elif minutes_since_buy == 1:
+            if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2 or self.num_ticks_stock_lt_5_ema == 2 or self.num_ticks_stock_lt_3_ema == 2:
+                return True
+
         return False
 
 
@@ -447,10 +516,10 @@ class StockBot:
         """
         Set a blocking timer for 30 seconds after crossing EMA 20.
         """
-        self.blocking_timer_expiration = datetime.now(ZoneInfo("UTC")) + timedelta(seconds=30)
+        self.inverse_timer_expiration = datetime.now(ZoneInfo("UTC")) + timedelta(seconds=30)
         # Convert to Central Time for logging
-        logging_time = self.blocking_timer_expiration.astimezone(ZoneInfo("America/Chicago"))
-        log_output(f"Blocking timer set until {logging_time.isoformat()}")
+        logging_time = self.inverse_timer_expiration.astimezone(ZoneInfo("America/Chicago"))
+        log_output(f"Inverse timer set until {logging_time.isoformat()}")
 
 
     def update(self):
@@ -466,10 +535,18 @@ class StockBot:
         if self.crossed_ema_20:
             self.set_blocking_timer()
 
-        if self.waiting_to_buy and self.check_buy_condition():
-            self.perform_trade('buy', type='market')
-        elif self.waiting_to_sell and self.check_sell_condition():
-            self.perform_trade('sell', type='market')
+        if self.is_inverse_timer_active():
+            if self.check_buy_condition():
+                log_output("Performing inverse sell instead of buy")
+                self.perform_trade('sell', type='market')
+            elif self.check_sell_condition():
+                self.perform_trade('buy', type='market')
+                log_output("Performing inverse buy instead of sell")
+        else:
+            if self.waiting_to_buy and self.check_buy_condition():
+                self.perform_trade('buy', type='market')
+            elif self.waiting_to_sell and self.check_sell_condition():
+                self.perform_trade('sell', type='market')
 
 
     def set_latest_minute_closed_price(self):
@@ -615,6 +692,9 @@ class StockBot:
                             ALPACA_API.cancel_order(order.id)
                         except Exception as e:
                             log_output(f"Error cancelling order: {e}")
+
+                except RuntimeError as e:
+                    log_output(f"Runtime error: {e}")
 
                 time.sleep(1)  # Sleep for a second to avoid hitting the API too hard
             else:
