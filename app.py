@@ -742,6 +742,10 @@ def main():
             break
         else:
             wait_for_market_open()
+            # Log headers for new logs
+            log_output(build_slopes_header(), file=SLOPES_FILE, log_time=False)
+            log_output(build_plot_header(), file=PLOT_FILE, log_time=False)
+            log_output(build_trades_header(), file=TRADES_FILE, log_time=False)
 
 
 if __name__ == "__main__":
