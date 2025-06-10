@@ -687,9 +687,10 @@ class StockBot:
                     self.set_current_price()
                     self.set_ema()
                     # append ema 20 to ema_20_values
-                    self.ema_20_values.append(self.ema_20)
-                    if len(self.ema_20_values) > 16:
-                        self.ema_20_values.pop(0)
+                    if self.ema_20 is not None:
+                        self.ema_20_values.append(self.ema_20)
+                        if len(self.ema_20_values) > 16:
+                            self.ema_20_values.pop(0)
 
                     if minutes_until_close == 1:
                         if not one_minute_processed:
@@ -750,3 +751,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+    test = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    slope_2 = best_fit_slope(test[-3:-1])
+    print(f"Slope 2: {slope_2:.4f}")
