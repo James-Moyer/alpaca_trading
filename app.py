@@ -39,6 +39,7 @@ SYMBOL = "QQQ"
 LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
 TRADES_FILE = "trades.log"
+SLOPES_FILE = "slopes.log"
 
 
 def calculate_smoothing_factor(period):
@@ -48,6 +49,10 @@ def calculate_smoothing_factor(period):
 def calculate_ema(current_price, prev_ema, smoothing_factor):
     """Calculate EMA given current price and previous EMA."""
     return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
+
+def build_slopes_header():
+    """Build the header for the slopes file."""
+    return "slope_2, slope_5, slope_15"
 
 def build_plot_header():
     """Build the header for the plot file."""
@@ -239,6 +244,7 @@ class StockBot:
         self.ema_20 = None
 
         self.ema_historical_prices = []
+        self.ema_20_values = []
         self.initialize_historical_minutes_closes()
     
 
@@ -500,6 +506,13 @@ class StockBot:
                 log_str += f"{ema_value:.2f}, "
             log_str = log_str.rstrip(", ")
             log_output(log_str, file=PLOT_FILE)
+
+            if len(self.ema_20_values) == 16:
+                # for slope 2, use the 2nd and 3rd last values
+                slope_2 = best_fit_slope(self.ema_20_values[-3:-1])
+                slope_5 = best_fit_slope(self.ema_20_values[-6:-1])
+                slope_15 = best_fit_slope(self.ema_20_values[-16:-1])
+                log_output(f"{slope_2:.4f}, {slope_5:.4f}, {slope_15:.4f}", file=SLOPES_FILE)
             
 
     def set_initial_conditions(self):
@@ -654,6 +667,8 @@ class StockBot:
             shutil.move(PLOT_FILE, os.path.join(folder_name, PLOT_FILE))
         if os.path.exists(TRADES_FILE):
             shutil.move(TRADES_FILE, os.path.join(folder_name, TRADES_FILE))
+        if os.path.exists(SLOPES_FILE):
+            shutil.move(SLOPES_FILE, os.path.join(folder_name, SLOPES_FILE))
 
 
     def begin(self):
@@ -671,6 +686,10 @@ class StockBot:
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
                     self.set_ema()
+                    # append ema 20 to ema_20_values
+                    self.ema_20_values.append(self.ema_20)
+                    if len(self.ema_20_values) > 16:
+                        self.ema_20_values.pop(0)
 
                     if minutes_until_close == 1:
                         if not one_minute_processed:
@@ -708,6 +727,7 @@ class StockBot:
                 self.archive_logs()
 
                 # Log headers for new logs
+                log_output(build_slopes_header(), file=SLOPES_FILE, log_time=False)
                 log_output(build_plot_header(), file=PLOT_FILE, log_time=False)
                 log_output(build_trades_header(), file=TRADES_FILE, log_time=False)
 
