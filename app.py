@@ -34,6 +34,12 @@ ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 PERIODS = [3, 5, 8, 13, 20]  # EMA periods to calculate
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
+MINUTES_UNTIL_TRADING_BEGINS = 20
+OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
+
+SLOPE_LOWER_BOUND = -0.002
+SLOPE_UPPER_BOUND = 0.011
+
 SYMBOL = "QQQ"
 
 LOG_FILE = "output.log"
@@ -214,6 +220,16 @@ def best_fit_slope(y_values):
     slope = numerator / denominator
     return slope
 
+def percent_difference(value1, value2):
+    """
+    Calculate the percentage difference between two values.
+    :param value1: First value
+    :param value2: Second value
+    :return: Percentage difference
+    """
+    if value2 == 0:
+        raise ValueError("Cannot calculate percentage difference with a denominator of zero.")
+    return ((value1 - value2) / value2) * 100
 
 class StockBot:
     def __init__(self, symbol, log=False):
@@ -243,8 +259,12 @@ class StockBot:
         self.ema_13 = None
         self.ema_20 = None
 
+        self.ema_5_2_minute_slope = None
+        self.ema_5_5_minute_slope = None
+        self.ema_5_15_minute_slope = None
+
         self.ema_historical_prices = []
-        self.ema_20_values = []
+        self.ema_5_values = []
         self.initialize_historical_minutes_closes()
     
 
@@ -311,35 +331,53 @@ class StockBot:
                     type='market',
                     time_in_force='day'
                 )
-        else:
-            log_output(f"Ignoring buy order of {num_shares} of {self.symbol}")
+        elif num_shares < 0:
+            # close the short position
+            num_shares_to_close = abs(get_shares_held(self.symbol))
+            log_output(f"Attempting to close short position of {num_shares_to_close} of {self.symbol} at market price")
+            ALPACA_API.submit_order(
+                symbol=self.symbol,
+                qty=num_shares_to_close,
+                side='buy',
+                type='market',
+                time_in_force='gtc'
+            )
 
 
     def sell(self, type='limit'):
-        num_shares = get_shares_held(self.symbol)
-        if num_shares > 0:
+        num_shares_to_sell = get_shares_held(self.symbol)
+        if num_shares_to_sell > 0:
             if type == 'limit':
                 price_to_sell = round(self.current_price, 2)
-                log_output(f"Attempting to sell {num_shares} of {self.symbol} at ${price_to_sell}")
+                log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at ${price_to_sell}")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
-                    qty=num_shares,
+                    qty=num_shares_to_sell,
                     side='sell',
                     type='limit',
                     limit_price=price_to_sell,
                     time_in_force='gtc'
                 )
             elif type == 'market':
-                log_output(f"Attempting to sell {num_shares} of {self.symbol} at market price")
+                log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at market price")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
-                    qty=num_shares,
+                    qty=num_shares_to_sell,
                     side='sell',
                     type='market',
                     time_in_force='gtc'
                 )
         else:
-            log_output(f"Ignoring sell order of {num_shares} of {self.symbol}")
+            num_shares_to_short = get_max_quantity(self.symbol)
+            if num_shares_to_short > 0:
+                log_output(f"Attempting to short sell {num_shares_to_short} of {self.symbol} at market price")
+                ALPACA_API.submit_order(
+                    symbol=self.symbol,
+                    qty=num_shares_to_short,
+                    side='sell',
+                    type='market',
+                    time_in_force='gtc'
+                )
 
 
     def perform_trade(self, action, type='limit'):
@@ -463,12 +501,8 @@ class StockBot:
         """
         Returns true if the buy conditions are met, false otherwise
         """
-        if self.num_ticks_stock_gt_13_ema_since_cross >= 2 and self.num_ticks_stock_gt_13_ema_since_cross == 7:
-            if get_minutes_from_market_open() >= 5:
-                return True
-            else:
-                log_output(f"Not enough time since market open to buy: {get_minutes_from_market_open()} minutes since open.")
-        
+        if self.ema_5_15_minute_slope > SLOPE_UPPER_BOUND:
+            return True        
         return False
 
 
@@ -476,20 +510,8 @@ class StockBot:
         """
         Returns true if the sell conditions are met, false otherwise
         """
-        minutes_since_buy = get_minutes_since(self.last_buy_time) if self.last_buy_time else None
-
-        if minutes_since_buy is None or minutes_since_buy >= 3:
-            if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2:            
-                return True
-            
-        elif minutes_since_buy == 2:
-            if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2 or self.num_ticks_stock_lt_5_ema == 2:
-                return True
-            
-        elif minutes_since_buy == 1:
-            if self.num_ticks_stock_lt_13_ema == 2 or self.num_ticks_stock_lt_8_ema == 2 or self.num_ticks_stock_lt_5_ema == 2 or self.num_ticks_stock_lt_3_ema == 2:
-                return True
-
+        if self.ema_5_15_minute_slope < SLOPE_LOWER_BOUND:
+            return True
         return False
 
 
@@ -507,12 +529,9 @@ class StockBot:
             log_str = log_str.rstrip(", ")
             log_output(log_str, file=PLOT_FILE)
 
-            if len(self.ema_20_values) == 16:
-                # for slope 2, use the 2nd and 3rd last values
-                slope_2 = best_fit_slope(self.ema_20_values[-3:-1])
-                slope_5 = best_fit_slope(self.ema_20_values[-6:-1])
-                slope_15 = best_fit_slope(self.ema_20_values[-16:-1])
-                log_output(f"{slope_2:.4f}, {slope_5:.4f}, {slope_15:.4f}", file=SLOPES_FILE)
+            # Log the slope data
+            if self.ema_5_2_minute_slope is not None and self.ema_5_5_minute_slope is not None and self.ema_5_15_minute_slope is not None:
+                log_output(f"{self.ema_5_2_minute_slope:.4f}, {self.ema_5_5_minute_slope:.4f}, {self.ema_5_15_minute_slope:.4f}", file=SLOPES_FILE)
             
 
     def set_initial_conditions(self):
@@ -535,12 +554,28 @@ class StockBot:
         log_output(f"Inverse timer set until {logging_time.isoformat()}")
 
 
+    def update_slope_data(self):
+        """
+        Update the slope data based on the current EMA values.
+        """
+        if self.ema_5 is not None:
+            self.ema_5_values.append(self.ema_5)
+            if len(self.ema_5_values) > 16:
+                self.ema_5_values.pop(0)
+
+        if len(self.ema_5_values) == 16:
+            self.ema_5_2_minute_slope = best_fit_slope(self.ema_5_values[-3:-1])
+            self.ema_5_5_minute_slope = best_fit_slope(self.ema_5_values[-6:-1])
+            self.ema_5_15_minute_slope = best_fit_slope(self.ema_5_values[-16:-1])
+
+
     def update(self):
         if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
         
         self.log_price_data()
         self.update_consecutive_ticks()
+        self.update_slope_data()
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
             self.set_initial_conditions()
@@ -548,18 +583,20 @@ class StockBot:
         if self.crossed_ema_20:
             self.set_blocking_timer()
 
-        if self.is_inverse_timer_active():
-            if self.check_buy_condition():
-                log_output("Performing inverse sell instead of buy")
-                self.perform_trade('sell', type='market')
-            elif self.check_sell_condition():
-                self.perform_trade('buy', type='market')
-                log_output("Performing inverse buy instead of sell")
-        else:
+        if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             if self.waiting_to_buy and self.check_buy_condition():
                 self.perform_trade('buy', type='market')
             elif self.waiting_to_sell and self.check_sell_condition():
                 self.perform_trade('sell', type='market')
+                # Wait until the sell order is filled
+                while True:
+                    outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
+                    if not any(order.side == 'sell' for order in outstanding_orders):
+                        break
+                    time.sleep(0.25)
+                # Once we sell, sell again (short) negatively
+                self.perform_trade('sell', type='market')
+
 
 
     def set_latest_minute_closed_price(self):
@@ -585,8 +622,14 @@ class StockBot:
         """
         Set the current price of the stock.
         """
+        prev_price = self.current_price
         current_quote = ALPACA_API.get_latest_quote(self.symbol)
         self.current_price = current_quote.ask_price
+
+        if prev_price is not None:
+            if percent_difference(self.current_price, prev_price) >= OUTLIER_PERCENTAGE:
+                log_output(f"Price change too high from {prev_price} to {self.current_price}: {percent_difference(self.current_price, prev_price):.2f}%, using {prev_price} instead.")
+                self.current_price = prev_price  # Reset to previous price
 
 
     def add_historical_price(self, price, time):
@@ -633,14 +676,26 @@ class StockBot:
         elif self.ema_13 == 0:
             raise ValueError("Current EMA is zero, cannot calculate percentage difference.")
         else:
-            return ((self.current_price - self.ema_13) / self.ema_13) * 100
+            return percent_difference(self.current_price, self.ema_13)
         
+
+    def reset_to_zero_shares(self):
+        log_output(f"Resetting shares held for {self.symbol} to zero.")
+        num_shares = get_shares_held(self.symbol)
+        if num_shares > 0:
+            log_output(f"Selling all shares of {self.symbol} at market price.")
+            self.perform_trade('sell', type='market')
+        elif num_shares < 0:
+            log_output(f"Closing short position for {self.symbol} at market price.")
+            self.perform_trade('buy', type='market')
+        else:
+            log_output(f"No shares held for {self.symbol}, nothing to reset.")
+
 
     def do_one_minute_from_close_processing(self):
         percent_diff = self.get_price_ema_percent_difference()
         if percent_diff < 0.2:
-            log_output(f"Selling one minute from close: Percent difference is {percent_diff:.2f}%")
-            self.perform_trade('sell', type='market')
+            self.reset_to_zero_shares()
         else:
             log_output(f"Buying one minute from close: Percent difference is {percent_diff:.2f}%")
             self.perform_trade('buy', type='market')
@@ -652,8 +707,7 @@ class StockBot:
         """
         percent_diff = self.get_price_ema_percent_difference()
         if percent_diff < 0.2:
-            log_output(f"Selling five minutes from close: Percent difference is {percent_diff:.2f}%")
-            self.perform_trade('sell', type='market')
+            self.reset_to_zero_shares()
 
 
     def archive_logs(self):
@@ -686,11 +740,6 @@ class StockBot:
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
                     self.set_ema()
-                    # append ema 20 to ema_20_values
-                    if self.ema_20 is not None:
-                        self.ema_20_values.append(self.ema_20)
-                        if len(self.ema_20_values) > 16:
-                            self.ema_20_values.pop(0)
 
                     if minutes_until_close == 1:
                         if not one_minute_processed:
@@ -751,6 +800,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    test = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    slope_2 = best_fit_slope(test[-3:-1])
-    print(f"Slope 2: {slope_2:.4f}")
