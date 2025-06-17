@@ -35,7 +35,7 @@ PERIODS = [3, 5, 8, 13, 20]  # EMA periods to calculate
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
 MINUTES_UNTIL_TRADING_BEGINS = 20
-OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
+OUTLIER_PERCENTAGE = 0.2  # Percentage change to consider a price outlier
 
 SLOPE_LOWER_BOUND = -0.0008
 SLOPE_UPPER_BOUND = 0.0008
@@ -260,7 +260,6 @@ class StockBot:
         self.num_ticks_stock_lt_5_ema = 0
         self.num_ticks_stock_lt_3_ema = 0
 
-        self.inverse_timer_expiration = None # a datetime when the inverse timer expires
         self.last_buy_time = None # a datetime when the last buy was made
 
         self.ema_3 = None
@@ -501,16 +500,6 @@ class StockBot:
         self._set_ema_3_ticks()
 
 
-    def is_inverse_timer_active(self):
-        """
-        Check if the inverse timer is active.
-        Returns True if the timer is active, False otherwise.
-        """
-        if self.inverse_timer_expiration and datetime.now(ZoneInfo("UTC")) < self.inverse_timer_expiration:
-            return True
-        return False
-
-
     def check_buy_condition(self):
         """
         Returns true if the buy conditions are met, false otherwise
@@ -558,29 +547,15 @@ class StockBot:
             self.waiting_to_buy = True
 
 
-    def set_blocking_timer(self):
-        """
-        Set a blocking timer for 30 seconds after crossing EMA 20.
-        """
-        self.inverse_timer_expiration = datetime.now(ZoneInfo("UTC")) + timedelta(seconds=30)
-        # Convert to Central Time for logging
-        logging_time = self.inverse_timer_expiration.astimezone(ZoneInfo("America/Chicago"))
-        log_output(f"Inverse timer set until {logging_time.isoformat()}")
-
-
     def update_slope_data(self):
         """
         Update the slope data based on the current EMA values.
         """
-        if self.ema_5 is not None:
-            self.ema_5_values.append(self.ema_5)
-            if len(self.ema_5_values) > 16:
-                self.ema_5_values.pop(0)
-
-        if len(self.ema_5_values) == 16:
-            self.ema_5_2_minute_slope = best_fit_slope(self.ema_5_values[-3:-1])
-            self.ema_5_5_minute_slope = best_fit_slope(self.ema_5_values[-6:-1])
-            self.ema_5_15_minute_slope = best_fit_slope(self.ema_5_values[-16:-1])
+        slope_data = self.ema_5_values # + [self.ema_5]
+        if len(slope_data) == 16:
+            self.ema_5_2_minute_slope = best_fit_slope(slope_data[-3:])
+            self.ema_5_5_minute_slope = best_fit_slope(slope_data[-6:])
+            self.ema_5_15_minute_slope = best_fit_slope(slope_data[-16:])
 
 
     def wait_for_order_fill(self, order_side):
@@ -611,7 +586,12 @@ class StockBot:
     def update(self):
         if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
-        
+
+        if self.ema_5 is not None: # TODO - add logic to only do this every minute?
+            self.ema_5_values.append(self.ema_5)
+            if len(self.ema_5_values) > 16:
+                self.ema_5_values.pop(0)
+
         self.update_consecutive_ticks()
         self.update_slope_data()
         self.log_price_data()
