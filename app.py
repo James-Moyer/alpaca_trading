@@ -81,7 +81,7 @@ def log_output(message, file=LOG_FILE, log_time=True):
         else:
             f.write(f"{message}\n")
 
-def get_max_quantity(symbol):
+def get_max_quantity_long(symbol):
     """Get the maximum quantity of shares that can be bought."""
     account = ALPACA_API.get_account()
     buying_power = float(account.buying_power)
@@ -89,6 +89,16 @@ def get_max_quantity(symbol):
     max_quantity = int(buying_power / current_price)
 
     return max_quantity
+
+def get_max_quantity_short(symbol):
+    """Get the maximum quantity of shares that can be shorted."""
+    account = ALPACA_API.get_account()
+    cash = float(account.cash)
+    current_price = ALPACA_API.get_latest_quote(symbol).ask_price
+    max_quantity = int(cash / current_price)
+
+    return max_quantity
+
 
 def get_shares_held(symbol):
     """Get the number of shares held for a symbol."""
@@ -309,31 +319,35 @@ class StockBot:
 
 
     def buy(self, type='limit'):
-        num_shares = get_max_quantity(self.symbol)
-        if num_shares > 0:
-            if type == 'limit':
-                price_to_buy = round(self.ema_13, 2)
-                log_output(f"Attempting to buy {num_shares} of {self.symbol} at ${price_to_buy}")
-                ALPACA_API.submit_order(
-                    symbol=self.symbol,
-                    qty=num_shares,
-                    side='buy',
-                    type='limit',
-                    limit_price=price_to_buy,
-                    time_in_force='day'
-                )
-            elif type == 'market':
-                log_output(f"Attempting to buy {num_shares} of {self.symbol} at market price")
-                ALPACA_API.submit_order(
-                    symbol=self.symbol,
-                    qty=num_shares,
-                    side='buy',
-                    type='market',
-                    time_in_force='day'
-                )
-        elif num_shares < 0:
+        shares_held = get_shares_held(self.symbol)
+        if shares_held >= 0:
+            num_shares = get_max_quantity_long(self.symbol)
+            if num_shares > 0:
+                if type == 'limit':
+                    price_to_buy = round(self.ema_13, 2)
+                    log_output(f"Attempting to buy {num_shares} of {self.symbol} at ${price_to_buy}")
+                    ALPACA_API.submit_order(
+                        symbol=self.symbol,
+                        qty=num_shares,
+                        side='buy',
+                        type='limit',
+                        limit_price=price_to_buy,
+                        time_in_force='day'
+                    )
+                elif type == 'market':
+                    log_output(f"Attempting to buy {num_shares} of {self.symbol} at market price")
+                    ALPACA_API.submit_order(
+                        symbol=self.symbol,
+                        qty=num_shares,
+                        side='buy',
+                        type='market',
+                        time_in_force='day'
+                    )
+            else:
+                log_output(f"Ignoring buy request for {self.symbol} as no shares can be bought.")
+        else:
             # close the short position
-            num_shares_to_close = abs(get_shares_held(self.symbol))
+            num_shares_to_close = abs(shares_held)
             log_output(f"Attempting to close short position of {num_shares_to_close} of {self.symbol} at market price")
             ALPACA_API.submit_order(
                 symbol=self.symbol,
@@ -368,7 +382,7 @@ class StockBot:
                     time_in_force='gtc'
                 )
         else:
-            num_shares_to_short = get_max_quantity(self.symbol)
+            num_shares_to_short = get_max_quantity_short(self.symbol)
             if num_shares_to_short > 0:
                 log_output(f"Attempting to short sell {num_shares_to_short} of {self.symbol} at market price")
                 ALPACA_API.submit_order(
