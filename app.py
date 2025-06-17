@@ -58,7 +58,7 @@ def calculate_ema(current_price, prev_ema, smoothing_factor):
 
 def build_slopes_header():
     """Build the header for the slopes file."""
-    return "slope_2, slope_5, slope_15"
+    return "time, slope_2, slope_5, slope_15"
 
 def build_plot_header():
     """Build the header for the plot file."""
@@ -340,7 +340,7 @@ class StockBot:
                 qty=num_shares_to_close,
                 side='buy',
                 type='market',
-                time_in_force='gtc'
+                time_in_force='day'
             )
 
 
@@ -569,34 +569,47 @@ class StockBot:
             self.ema_5_15_minute_slope = best_fit_slope(self.ema_5_values[-16:-1])
 
 
+    def wait_for_order_fill(self, order_side):
+        """
+        Wait until the order is filled.
+        :param order_side: 'buy' or 'sell'
+        """
+        while True:
+            outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
+            if not any(order.side == order_side for order in outstanding_orders):
+                break
+            time.sleep(0.25)
+        log_output(f"{order_side.capitalize()} order filled for {self.symbol}.")
+
+
+    def buy_max_shares(self):
+        self.perform_trade('buy', type='market')
+        self.wait_for_order_fill('buy')
+        self.perform_trade('buy', type='market')
+
+    
+    def sell_max_shares(self):
+        self.perform_trade('sell', type='market')
+        self.wait_for_order_fill('sell')
+        self.perform_trade('sell', type='market')
+
+
     def update(self):
         if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
         
-        self.log_price_data()
         self.update_consecutive_ticks()
         self.update_slope_data()
+        self.log_price_data()
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
             self.set_initial_conditions()
 
-        if self.crossed_ema_20:
-            self.set_blocking_timer()
-
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             if self.waiting_to_buy and self.check_buy_condition():
-                self.perform_trade('buy', type='market')
+                self.buy_max_shares()
             elif self.waiting_to_sell and self.check_sell_condition():
-                self.perform_trade('sell', type='market')
-                # Wait until the sell order is filled
-                while True:
-                    outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
-                    if not any(order.side == 'sell' for order in outstanding_orders):
-                        break
-                    time.sleep(0.25)
-                # Once we sell, sell again (short) negatively
-                self.perform_trade('sell', type='market')
-
+                self.sell_max_shares()
 
 
     def set_latest_minute_closed_price(self):
