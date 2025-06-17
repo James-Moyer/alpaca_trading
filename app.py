@@ -515,7 +515,7 @@ class StockBot:
         """
         Returns true if the buy conditions are met, false otherwise
         """
-        if self.ema_5_15_minute_slope > SLOPE_UPPER_BOUND:
+        if self.ema_5_15_minute_slope is not None and self.ema_5_15_minute_slope > SLOPE_UPPER_BOUND:
             return True        
         return False
 
@@ -524,7 +524,7 @@ class StockBot:
         """
         Returns true if the sell conditions are met, false otherwise
         """
-        if self.ema_5_15_minute_slope < SLOPE_LOWER_BOUND:
+        if self.ema_5_15_minute_slope is not None and self.ema_5_15_minute_slope < SLOPE_LOWER_BOUND:
             return True
         return False
 
