@@ -37,8 +37,8 @@ NUM_CLOSING_PRICES = max(PERIODS) - 1
 MINUTES_UNTIL_TRADING_BEGINS = 20
 OUTLIER_PERCENTAGE = 0.2  # Percentage change to consider a price outlier
 
-SLOPE_LOWER_BOUND = -0.0008
-SLOPE_UPPER_BOUND = 0.0008
+SLOPE_LOWER_BOUND = -0.003
+SLOPE_UPPER_BOUND = 0.010
 
 SYMBOL = "QQQ"
 
@@ -46,6 +46,7 @@ LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
 TRADES_FILE = "trades.log"
 SLOPES_FILE = "slopes.log"
+SLOPES_FILE_2 = "slopes_minute.log"
 
 
 def calculate_smoothing_factor(period):
@@ -268,12 +269,18 @@ class StockBot:
         self.ema_13 = None
         self.ema_20 = None
 
+        self.ema_5_2_second_slope = None
+        self.ema_5_5_second_slope = None
+        self.ema_5_15_second_slope = None
+
         self.ema_5_2_minute_slope = None
         self.ema_5_5_minute_slope = None
         self.ema_5_15_minute_slope = None
 
         self.ema_historical_prices = []
         self.ema_5_values = []
+        self.ema_5_values_by_minute = [] # just used for plotting for now
+        self.last_ema_minute = None # a datetime when the last EMA was calculated
         self.initialize_historical_minutes_closes()
     
 
@@ -504,7 +511,7 @@ class StockBot:
         """
         Returns true if the buy conditions are met, false otherwise
         """
-        if self.ema_5_15_minute_slope is not None and self.ema_5_15_minute_slope > SLOPE_UPPER_BOUND:
+        if self.ema_5_15_second_slope is not None and self.ema_5_15_second_slope > SLOPE_UPPER_BOUND:
             return True        
         return False
 
@@ -513,7 +520,7 @@ class StockBot:
         """
         Returns true if the sell conditions are met, false otherwise
         """
-        if self.ema_5_15_minute_slope is not None and self.ema_5_15_minute_slope < SLOPE_LOWER_BOUND:
+        if self.ema_5_15_second_slope is not None and self.ema_5_15_second_slope < SLOPE_LOWER_BOUND:
             return True
         return False
 
@@ -533,8 +540,12 @@ class StockBot:
             log_output(log_str, file=PLOT_FILE)
 
             # Log the slope data
+            if self.ema_5_2_second_slope is not None and self.ema_5_5_second_slope is not None and self.ema_5_15_second_slope is not None:
+                log_output(f"{self.ema_5_2_second_slope:.4f}, {self.ema_5_5_second_slope:.4f}, {self.ema_5_15_second_slope:.4f}", file=SLOPES_FILE)
+
+            # TODO TEMPORARY CODE
             if self.ema_5_2_minute_slope is not None and self.ema_5_5_minute_slope is not None and self.ema_5_15_minute_slope is not None:
-                log_output(f"{self.ema_5_2_minute_slope:.4f}, {self.ema_5_5_minute_slope:.4f}, {self.ema_5_15_minute_slope:.4f}", file=SLOPES_FILE)
+                log_output(f"{self.ema_5_2_minute_slope:.4f}, {self.ema_5_5_minute_slope:.4f}, {self.ema_5_15_minute_slope:.4f}", file=SLOPES_FILE_2)
             
 
     def set_initial_conditions(self):
@@ -553,9 +564,17 @@ class StockBot:
         """
         slope_data = self.ema_5_values # + [self.ema_5]
         if len(slope_data) == 16:
-            self.ema_5_2_minute_slope = best_fit_slope(slope_data[-3:])
-            self.ema_5_5_minute_slope = best_fit_slope(slope_data[-6:])
-            self.ema_5_15_minute_slope = best_fit_slope(slope_data[-16:])
+            self.ema_5_2_second_slope = best_fit_slope(slope_data[-3:])
+            self.ema_5_5_second_slope = best_fit_slope(slope_data[-6:])
+            self.ema_5_15_second_slope = best_fit_slope(slope_data[-16:])
+
+
+        # TODO TEMPORARY CODE
+        minute_slope_data = self.ema_5_values_by_minute + [self.ema_5]
+        if len(minute_slope_data) == 16:
+            self.ema_5_2_minute_slope = best_fit_slope(minute_slope_data[-3:])
+            self.ema_5_5_minute_slope = best_fit_slope(minute_slope_data[-6:])
+            self.ema_5_15_minute_slope = best_fit_slope(minute_slope_data[-16:])
 
 
     def wait_for_order_fill(self, order_side):
@@ -587,6 +606,17 @@ class StockBot:
         if len(self.ema_historical_prices) < NUM_CLOSING_PRICES:
             return
 
+        # TODO TEMPORARY CODE
+        if self.last_ema_minute is None:
+            self.last_ema_minute = datetime.now(pytz.UTC)
+        now = datetime.now(pytz.UTC)
+        if (now - self.last_ema_minute).total_seconds() >= 60:
+            self.last_ema_minute = now
+            self.ema_5_values_by_minute.append(self.ema_5)
+            if len(self.ema_5_values_by_minute) > 15:
+                self.ema_5_values_by_minute.pop(0)
+        # END TEMPORARY CODE
+
         if self.ema_5 is not None: # TODO - add logic to only do this every minute?
             self.ema_5_values.append(self.ema_5)
             if len(self.ema_5_values) > 16:
@@ -597,7 +627,8 @@ class StockBot:
         self.log_price_data()
 
         if not self.waiting_to_buy and not self.waiting_to_sell:
-            self.set_initial_conditions()
+            self.set_initial_conditions() # TODO - think of a way to ensure the first buy/sell does not occur in the middle of an ideal trade, we want to wait for the slope reversal
+            # IDEA - on the first tick, track if the slope is on either end of the bounds, as soon as it crosses the next bound we are ready to buy/sell
 
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             if self.waiting_to_buy and self.check_buy_condition():
@@ -730,6 +761,8 @@ class StockBot:
             shutil.move(TRADES_FILE, os.path.join(folder_name, TRADES_FILE))
         if os.path.exists(SLOPES_FILE):
             shutil.move(SLOPES_FILE, os.path.join(folder_name, SLOPES_FILE))
+        if os.path.exists(SLOPES_FILE_2):
+            shutil.move(SLOPES_FILE_2, os.path.join(folder_name, SLOPES_FILE_2))
 
 
     def begin(self):
@@ -785,6 +818,7 @@ class StockBot:
 
                 # Log headers for new logs
                 log_output(build_slopes_header(), file=SLOPES_FILE, log_time=False)
+                log_output(build_slopes_header(), file=SLOPES_FILE_2, log_time=False)
                 log_output(build_plot_header(), file=PLOT_FILE, log_time=False)
                 log_output(build_trades_header(), file=TRADES_FILE, log_time=False)
 
@@ -801,6 +835,7 @@ def main():
             wait_for_market_open()
             # Log headers for new logs
             log_output(build_slopes_header(), file=SLOPES_FILE, log_time=False)
+            log_output(build_slopes_header(), file=SLOPES_FILE_2, log_time=False)
             log_output(build_plot_header(), file=PLOT_FILE, log_time=False)
             log_output(build_trades_header(), file=TRADES_FILE, log_time=False)
 
