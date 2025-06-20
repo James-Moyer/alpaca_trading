@@ -1,4 +1,18 @@
 """
+need to optimize API calls
+separate longs and shorts in trades.csv, longs have double the shares of shorts
+
+entering a position (from 0 shares to positive or negative shares) is when slope goes crosses from negative (or 0) to positive or positive (or 0) to negative
+    - enter a long (buy) when slope turns positive
+    - enter a short (sell) when slope turns negative
+
+closing a position (going back to 0 shares) is when the slope hits a new minimum or maximum for 2 straight ticks
+    - when closing a long, slope must hit minimum
+    - when closing a short, slope must hit maximum
+"""
+
+
+"""
 Steps for running on server:
 1. kill existing process (if running): 
     ps aux | grep python
@@ -138,9 +152,10 @@ def get_minutes_until_market_open():
     time_until_open = (next_opening_time - now).total_seconds() / 60
     return ceil(time_until_open)
 
-def get_minutes_until_market_close():
+def get_minutes_until_market_close(clock=None):
     """Get the time until the market closes."""
-    clock = ALPACA_API.get_clock()
+    if clock is None:
+        clock = ALPACA_API.get_clock()
     next_closing_time = clock.next_close.astimezone(pytz.UTC)
     now = datetime.now(pytz.UTC)
     time_until_close = (next_closing_time - now).total_seconds() / 60
@@ -640,10 +655,7 @@ class StockBot:
     def set_latest_minute_closed_price(self):
         """
         Sets the latest closed price (by minute) for a symbol.
-        """
-        if not ALPACA_API.get_clock().is_open:
-            raise RuntimeError("Market is closed.")
-        
+        """        
         now = datetime.now(pytz.UTC)
         five_minutes_ago = now - timedelta(minutes=5)
         bars = ALPACA_API.get_bars(self.symbol, TimeFrame.Minute, start=five_minutes_ago.isoformat(), end=now.isoformat(), feed='iex')
@@ -774,8 +786,9 @@ class StockBot:
         minutes_until_close = get_minutes_until_market_close()
         log_output(f"Beginning bot, minutes until market close: {minutes_until_close}")
         while True:
-            if ALPACA_API.get_clock().is_open:
-                minutes_until_close = get_minutes_until_market_close()
+            clock = ALPACA_API.get_clock()
+            if clock.is_open:
+                minutes_until_close = get_minutes_until_market_close(clock=clock)
                 try:
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
