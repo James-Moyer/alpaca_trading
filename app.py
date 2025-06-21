@@ -1,18 +1,4 @@
 """
-need to optimize API calls
-separate longs and shorts in trades.csv, longs have double the shares of shorts
-
-entering a position (from 0 shares to positive or negative shares) is when slope goes crosses from negative (or 0) to positive or positive (or 0) to negative
-    - enter a long (buy) when slope turns positive
-    - enter a short (sell) when slope turns negative
-
-closing a position (going back to 0 shares) is when the slope hits a new minimum or maximum for 2 straight ticks
-    - when closing a long, slope must hit minimum
-    - when closing a short, slope must hit maximum
-"""
-
-
-"""
 Steps for running on server:
 1. kill existing process (if running): 
     ps aux | grep python
@@ -48,7 +34,7 @@ ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 PERIODS = [3, 5, 8, 13, 20]  # EMA periods to calculate
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
-MINUTES_UNTIL_TRADING_BEGINS = 20
+MINUTES_UNTIL_TRADING_BEGINS = 10
 OUTLIER_PERCENTAGE = 0.2  # Percentage change to consider a price outlier
 
 SLOPE_LOWER_BOUND = -0.003
