@@ -274,6 +274,7 @@ class StockBot:
         self.ema_5 = None
         self.ema_5_values_by_minute = []
         self.ema_5_5_slope_values_by_second = []
+        self.ema_5_5_minute_slope_values_by_second = []
         self.ema_5_5_minute_slope = None
         self.slope_within_bounds = False
         self.last_ema_minute = None # a datetime when the last EMA was calculated
@@ -418,8 +419,6 @@ class StockBot:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
 
 
-
-
     def log_price_data(self):
         """
         Log the current price and EMA data.
@@ -434,7 +433,7 @@ class StockBot:
             log_str = log_str.rstrip(", ")
             log_output(log_str, file=PLOT_FILE)
 
-
+            log_str = ""
             for period in SLOPE_MINUTES:
                 slope_value = getattr(self, f'ema_5_{period}_minute_slope', None)
                 if slope_value is None:
@@ -463,6 +462,8 @@ class StockBot:
                 if len(slope_list) > NUM_SECONDS_FOR_EXIT_CONDITION + CONSECUTIVE_TICKS_FOR_EXIT:
                     slope_list.pop(0)
                 setattr(self, f'ema_5_{period}_slope_values_by_second', slope_list)
+            else:
+                log_output(f"WARNING: Not enough data to calculate {period}-minute slope for {self.symbol}. Expected at least {num_data_points} data points, got {len(minute_slope_data)}.")
 
 
     def wait_for_order_fill(self, order_side):
