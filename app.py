@@ -447,23 +447,23 @@ class StockBot:
         """
         Update the slope data based on the current EMA values.
         """
-        minute_slope_data = self.ema_5_values_by_minute + [self.ema_5]
+        ema_5_values = self.ema_5_values_by_minute + [self.ema_5]
 
         for period in SLOPE_MINUTES:
             num_data_points = period + 1
-            if len(minute_slope_data) >= num_data_points:
-                data_points = minute_slope_data[-num_data_points:]
+            if len(ema_5_values) >= num_data_points:
+                data_points = ema_5_values[-num_data_points:]
                 slope = best_fit_slope(data_points)
                 setattr(self, f'ema_5_{period}_minute_slope', slope)
 
-                # append it to the list of slopes for that period
-                slope_list = getattr(self, f'ema_5_{period}_slope_values_by_second', [])
+                # this is for maintaining slopes for the last 12 seconds
+                slope_list = getattr(self, f'ema_5_{period}_minute_slope_values_by_second', [])
                 slope_list.append(slope)
                 if len(slope_list) > NUM_SECONDS_FOR_EXIT_CONDITION + CONSECUTIVE_TICKS_FOR_EXIT:
                     slope_list.pop(0)
-                setattr(self, f'ema_5_{period}_slope_values_by_second', slope_list)
+                setattr(self, f'ema_5_{period}_minute_slope_values_by_second', slope_list)
             else:
-                log_output(f"WARNING: Not enough data to calculate {period}-minute slope for {self.symbol}. Expected at least {num_data_points} data points, got {len(minute_slope_data)}.")
+                log_output(f"WARNING: Not enough data to calculate {period}-minute slope for {self.symbol}. Expected at least {num_data_points} data points, got {len(ema_5_values)}.")
 
 
     def wait_for_order_fill(self, order_side):
