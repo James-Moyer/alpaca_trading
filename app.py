@@ -40,8 +40,8 @@ CONSECUTIVE_TICKS_FOR_EXIT = 2  # Number of consecutive ticks to check for exit 
 MINUTES_UNTIL_TRADING_BEGINS = 10
 OUTLIER_PERCENTAGE = 0.2  # Percentage change to consider a price outlier
 
-SLOPE_LOWER_BOUND = -0.001
-SLOPE_UPPER_BOUND = 0.001
+SLOPE_LOWER_BOUND = -0.0015
+SLOPE_UPPER_BOUND = 0.0015
 
 SYMBOL = "QQQ"
 
