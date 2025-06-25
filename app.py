@@ -808,7 +808,7 @@ class StockBot:
             else:
                 five_minute_processed = False
                 one_minute_processed = False
-                
+                self.current_price = None
                 # Log the trades
                 orders = get_orders_for_day(self.symbol)
                 for order in orders:
