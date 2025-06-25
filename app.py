@@ -64,6 +64,7 @@ def build_slopes_header():
     header = "Time"
     for period in SLOPE_MINUTES:
         header += f", {period} minute slope"
+    return header
 
 def build_plot_header():
     """Build the header for the plot file."""
@@ -384,7 +385,7 @@ class StockBot:
                     type='market',
                     time_in_force='gtc'
                 )
-        else:
+        elif num_shares_to_sell == 0:
             num_shares_to_short = get_max_quantity_short(self.symbol)
             if num_shares_to_short > 0:
                 log_output(f"Attempting to short sell {num_shares_to_short} of {self.symbol} at market price")
@@ -395,6 +396,8 @@ class StockBot:
                     type='market',
                     time_in_force='gtc'
                 )
+        else:
+            log_output(f"Ignoring duplicate short request for {self.symbol} as {num_shares_to_sell} are held.")
 
 
     def perform_trade(self, action, type='limit'):
@@ -405,7 +408,7 @@ class StockBot:
         # Check if there is a current outstanding order
         outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
         for order in outstanding_orders:
-            log_output(f"Cancelling outstanding {order.side} order found for {self.symbol}:")
+            log_output(f"Requested to perform a {action}, cancelling outstanding {order.side} order found for {self.symbol}:")
             try:
                 ALPACA_API.cancel_order(order.id)
             except Exception as e:
@@ -480,17 +483,30 @@ class StockBot:
 
 
     def buy_max_shares(self):
+        num_shares_held = get_shares_held(self.symbol)
+
+        if num_shares_held < 0:
+            self.perform_trade('buy', type='market')
+            self.wait_for_order_fill('buy')
+
         self.perform_trade('buy', type='market')
-        self.wait_for_order_fill('buy')
-        self.perform_trade('buy', type='market')
+            
         self.holding_long = True
         self.holding_short = False
 
     
     def sell_max_shares(self):
-        self.perform_trade('sell', type='market')
-        self.wait_for_order_fill('sell')
-        self.perform_trade('sell', type='market')
+        num_shares_held = get_shares_held(self.symbol)
+
+        if num_shares_held > 0:
+            self.perform_trade('sell', type='market')
+            self.wait_for_order_fill('sell')
+            self.perform_trade('sell', type='market')
+        elif num_shares_held == 0:
+            self.perform_trade('sell', type='market')
+        else:
+            log_output(f"Already in a shorted position ({num_shares_held}) for {self.symbol}.")
+
         self.holding_long = False
         self.holding_short = True
 
@@ -571,8 +587,10 @@ class StockBot:
                 self.reset_to_zero_shares()
             else:
                 if self.check_enter_long_condition():
+                    log_output(f"Conditions met to enter long position for {self.symbol}.")
                     self.buy_max_shares()
                 elif self.check_enter_short_condition():
+                    log_output(f"Conditions met to enter short position for {self.symbol}.")
                     self.sell_max_shares()
 
                 if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
@@ -724,7 +742,7 @@ class StockBot:
                 time.sleep(1)  # Sleep for a second to avoid hitting the API too hard
             else:
                 five_minute_processed = False
-                
+                self.current_price = None
                 # Log the trades
                 orders = get_orders_for_day(self.symbol)
                 for order in orders:
