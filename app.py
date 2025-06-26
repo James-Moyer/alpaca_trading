@@ -624,7 +624,7 @@ class StockBot:
         self.current_price = current_quote.ask_price
 
         if prev_price is not None:
-            if percent_difference(self.current_price, prev_price) >= OUTLIER_PERCENTAGE:
+            if abs(percent_difference(self.current_price, prev_price)) >= OUTLIER_PERCENTAGE:
                 log_output(f"Price change too high from {prev_price} to {self.current_price}: {percent_difference(self.current_price, prev_price):.2f}%, using {prev_price} instead.")
                 self.current_price = prev_price  # Reset to previous price
 
