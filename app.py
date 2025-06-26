@@ -559,7 +559,7 @@ class StockBot:
         """
         Check if the conditions to enter a short position are met.
         """
-        if self.slope_within_bounds:
+        if self.slope_within_bounds or self.holding_long:
             if self.ema_5_5_minute_slope is not None and self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
                 return True
         return False
@@ -569,7 +569,7 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if self.slope_within_bounds:
+        if self.slope_within_bounds or self.holding_short:
             if self.ema_5_5_minute_slope is not None and self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
                 return True
         return False
