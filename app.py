@@ -278,6 +278,8 @@ class StockBot:
         self.ema_5_5_minute_slope_values_by_second = []
         self.ema_5_5_minute_slope = None
         self.slope_within_bounds = False
+        self.slope_above_bounds = False
+        self.slope_below_bounds = False
         self.last_ema_minute = None # a datetime when the last EMA was calculated
         self.initialize_historical_minutes_closes()
     
@@ -559,7 +561,7 @@ class StockBot:
         """
         Check if the conditions to enter a short position are met.
         """
-        if self.slope_within_bounds or self.holding_long:
+        if self.slope_within_bounds or self.slope_above_bounds:
             if self.ema_5_5_minute_slope is not None and self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
                 return True
         return False
@@ -569,7 +571,7 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if self.slope_within_bounds or self.holding_short:
+        if self.slope_within_bounds or self.slope_below_bounds:
             if self.ema_5_5_minute_slope is not None and self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
                 return True
         return False
@@ -596,8 +598,16 @@ class StockBot:
                 if self.ema_5_5_minute_slope is not None:
                     if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
                         self.slope_within_bounds = True
-                    else:
+                        self.slope_above_bounds = False
+                        self.slope_below_bounds = False
+                    elif self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
                         self.slope_within_bounds = False
+                        self.slope_above_bounds = False
+                        self.slope_below_bounds = True
+                    elif self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
+                        self.slope_within_bounds = False
+                        self.slope_above_bounds = True
+                        self.slope_below_bounds = False
 
 
     def set_latest_minute_closed_price(self):
