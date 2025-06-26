@@ -593,10 +593,11 @@ class StockBot:
                     log_output(f"Conditions met to enter short position for {self.symbol}.")
                     self.sell_max_shares()
 
-                if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
-                    self.slope_within_bounds = True
-                else:
-                    self.slope_within_bounds = False
+                if self.ema_5_5_minute_slope is not None:
+                    if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
+                        self.slope_within_bounds = True
+                    else:
+                        self.slope_within_bounds = False
 
 
     def set_latest_minute_closed_price(self):
