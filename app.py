@@ -31,7 +31,8 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-PERIODS = [5]  # EMA periods to calculate
+PERIODS = [13, 20, 30, 50]  # EMA periods to calculate
+TRADE_INTERVAL_SECONDS = 30 # Interval in seconds to process trades
 SLOPE_MINUTES = [5]
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 NUM_SECONDS_FOR_EXIT_CONDITION = 10  # Number of seconds to check for exit conditions
@@ -50,6 +51,7 @@ PLOT_FILE = "plot.log"
 TRADES_FILE = "trades.log"
 SLOPES_FILE = "slopes_minute.log"
 
+OUTPUT_FILES = [LOG_FILE, PLOT_FILE]
 
 def calculate_smoothing_factor(period):
     """Calculate the smoothing factor for EMA."""
@@ -77,10 +79,17 @@ def build_trades_header():
     """Build the header for trades log."""
     return "submitted time, submitted price, filled time, filled price, action, symbol, shares"
 
+def build_header(file):
+    if file == SLOPES_FILE:
+        return build_slopes_header()
+    elif file == PLOT_FILE:
+        return build_plot_header()
+    elif file == TRADES_FILE:
+        return build_trades_header()
+
 def log_headers():
-    log_output(build_slopes_header(), file=SLOPES_FILE, log_time=False)
-    log_output(build_plot_header(), file=PLOT_FILE, log_time=False)
-    log_output(build_trades_header(), file=TRADES_FILE, log_time=False)
+    for file in OUTPUT_FILES:
+        log_output(build_header(file), file=file, log_time=False)
 
 def log_output(message, file=LOG_FILE, log_time=True):
     """Log output to a file."""
@@ -264,6 +273,7 @@ class StockBot:
     def __init__(self, symbol, log=False):
         self.symbol = symbol
         self.log = log
+        self.start_time = None
 
         self.last_minute_closed = None
         self.current_price = None
@@ -272,6 +282,7 @@ class StockBot:
         self.holding_long = False
         self.holding_short = False
 
+        # TODO remove these ----------------------------------------
         self.ema_5 = None
         self.ema_5_values_by_minute = []
         self.ema_5_5_slope_values_by_second = []
@@ -280,9 +291,15 @@ class StockBot:
         self.slope_within_bounds = False
         self.slope_above_bounds = False
         self.slope_below_bounds = False
+        # END TODO remove these ------------------------------------
+
+        self.initialize_ema_variables()
         self.last_ema_minute = None # a datetime when the last EMA was calculated
         self.initialize_historical_minutes_closes()
     
+    def initialize_ema_variables(self):
+        for period in PERIODS:
+            setattr(self, f'ema_{period}', None)
 
     def initialize_historical_minutes_closes(self):
         """
@@ -308,7 +325,7 @@ class StockBot:
         log_output(f"Finished initializing historical closing prices for {self.symbol}.")
 
 
-    def set_ema(self):
+    def set_all_emas(self):
         """
         Set the EMA using the historical prices.
         """
@@ -325,6 +342,11 @@ class StockBot:
 
 
     def buy(self, type='limit'):
+        """
+        Executes a buy order for as many shares as possible. If there is a short position, it will close it.
+        
+        :param type: 'limit' or 'market'
+        """
         shares_held = get_shares_held(self.symbol)
         if shares_held >= 0:
             num_shares = get_max_quantity_long(self.symbol)
@@ -438,14 +460,14 @@ class StockBot:
             log_str = log_str.rstrip(", ")
             log_output(log_str, file=PLOT_FILE)
 
-            log_str = ""
-            for period in SLOPE_MINUTES:
-                slope_value = getattr(self, f'ema_5_{period}_minute_slope', None)
-                if slope_value is None:
-                    return
-                log_str += f"{slope_value:.4f}, "
-            log_str = log_str.rstrip(", ")
-            log_output(log_str, file=SLOPES_FILE)
+            # log_str = ""
+            # for period in SLOPE_MINUTES:
+            #     slope_value = getattr(self, f'ema_5_{period}_minute_slope', None)
+            #     if slope_value is None:
+            #         return
+            #     log_str += f"{slope_value:.4f}, "
+            # log_str = log_str.rstrip(", ")
+            # log_output(log_str, file=SLOPES_FILE)
 
 
     def update_slope_data(self):
@@ -581,33 +603,33 @@ class StockBot:
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
 
-        self.update_slope_data()
+        # self.update_slope_data()
         self.log_price_data()
 
-        if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
-            if self.check_exit_conditions():
-                self.reset_to_zero_shares()
-            else:
-                if self.check_enter_long_condition():
-                    log_output(f"Conditions met to enter long position for {self.symbol}.")
-                    self.buy_max_shares()
-                elif self.check_enter_short_condition():
-                    log_output(f"Conditions met to enter short position for {self.symbol}.")
-                    self.sell_max_shares()
+        # if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
+        #     if self.check_exit_conditions():
+        #         self.reset_to_zero_shares()
+        #     else:
+        #         if self.check_enter_long_condition():
+        #             log_output(f"Conditions met to enter long position for {self.symbol}.")
+        #             self.buy_max_shares()
+        #         elif self.check_enter_short_condition():
+        #             log_output(f"Conditions met to enter short position for {self.symbol}.")
+        #             self.sell_max_shares()
 
-                if self.ema_5_5_minute_slope is not None:
-                    if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
-                        self.slope_within_bounds = True
-                        self.slope_above_bounds = False
-                        self.slope_below_bounds = False
-                    elif self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
-                        self.slope_within_bounds = False
-                        self.slope_above_bounds = False
-                        self.slope_below_bounds = True
-                    elif self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
-                        self.slope_within_bounds = False
-                        self.slope_above_bounds = True
-                        self.slope_below_bounds = False
+        #         if self.ema_5_5_minute_slope is not None:
+        #             if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
+        #                 self.slope_within_bounds = True
+        #                 self.slope_above_bounds = False
+        #                 self.slope_below_bounds = False
+        #             elif self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
+        #                 self.slope_within_bounds = False
+        #                 self.slope_above_bounds = False
+        #                 self.slope_below_bounds = True
+        #             elif self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
+        #                 self.slope_within_bounds = False
+        #                 self.slope_above_bounds = True
+        #                 self.slope_below_bounds = False
 
 
     def set_latest_minute_closed_price(self):
@@ -701,17 +723,27 @@ class StockBot:
     def archive_logs(self):
         today = date.today()
         folder_name = today.strftime("%Y-%m-%d")
-        if not os.path.exists(folder_name):
-            os.makedirs(folder_name)
-        if os.path.exists(LOG_FILE):
-            shutil.move(LOG_FILE, os.path.join(folder_name, LOG_FILE))
-        if os.path.exists(PLOT_FILE):
-            shutil.move(PLOT_FILE, os.path.join(folder_name, PLOT_FILE))
-        if os.path.exists(TRADES_FILE):
-            shutil.move(TRADES_FILE, os.path.join(folder_name, TRADES_FILE))
-        if os.path.exists(SLOPES_FILE):
-            shutil.move(SLOPES_FILE, os.path.join(folder_name, SLOPES_FILE))
+        month_folder = today.strftime("%Y-%m")
 
+        if not os.path.exists(month_folder):
+            os.makedirs(month_folder)
+
+        output_folder_path = os.path.join(month_folder, folder_name)
+        if not os.path.exists(output_folder_path):
+            os.makedirs(output_folder_path)
+
+        for file in OUTPUT_FILES:
+            if os.path.exists(file):
+                shutil.move(file, os.path.join(output_folder_path, file))
+
+    def wait_for_next_trade_interval(self):
+        """
+        Wait until the next trade interval. Each second checks if a new closing price is available.
+        """
+        next_trade_time = datetime.now(pytz.UTC) + timedelta(seconds=TRADE_INTERVAL_SECONDS)
+        while datetime.now(pytz.UTC) < next_trade_time:
+            self.set_latest_minute_closed_price()
+            time.sleep(1)
 
     def begin(self):
         """
@@ -723,16 +755,18 @@ class StockBot:
         while True:
             clock = ALPACA_API.get_clock()
             if clock.is_open:
+                if self.start_time is None:
+                    self.start_time = datetime.now(pytz.UTC)
                 minutes_until_close = get_minutes_until_market_close(clock=clock)
                 try:
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
-                    self.set_ema()
-                    self.set_latest_minute_ema()
+                    self.set_all_emas()
+                    # self.set_latest_minute_ema()
 
                     if minutes_until_close <= 5:
                         if not five_minute_processed:
-                            self.do_five_minute_from_close_processing()
+                            # self.do_five_minute_from_close_processing()
                             five_minute_processed = True
                     else:
                         self.update()
@@ -750,14 +784,18 @@ class StockBot:
                 except RuntimeError as e:
                     log_output(f"Runtime error: {e}")
 
-                time.sleep(1)  # Sleep for a second to avoid hitting the API too hard
+                except Exception as e:
+                    log_output(f"An unexpected error occurred: {e}")
+
+                self.wait_for_next_trade_interval()
             else:
                 five_minute_processed = False
                 self.current_price = None
+                self.start_time = None
                 # Log the trades
-                orders = get_orders_for_day(self.symbol)
-                for order in orders:
-                    log_output(f"{order['submitted_time']}, \"\", {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
+                # orders = get_orders_for_day(self.symbol)
+                # for order in orders:
+                #     log_output(f"{order['submitted_time']}, \"\", {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
                 self.archive_logs()
 
                 log_headers()
