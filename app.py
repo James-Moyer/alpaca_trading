@@ -273,7 +273,6 @@ class StockBot:
     def __init__(self, symbol, log=False):
         self.symbol = symbol
         self.log = log
-        self.start_time = None
 
         self.last_minute_closed = None
         self.current_price = None
@@ -281,6 +280,8 @@ class StockBot:
 
         self.holding_long = False
         self.holding_short = False
+
+        self.last_trade_interval = None  # Last time trades were processed
 
         # TODO remove these ----------------------------------------
         self.ema_5 = None
@@ -719,6 +720,13 @@ class StockBot:
         """
         self.reset_to_zero_shares()
 
+    def log_trades(self):
+        """
+        Log the trades for the day.
+        """
+        orders = get_orders_for_day(self.symbol)
+        for order in orders:
+            log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
 
     def archive_logs(self):
         today = date.today()
@@ -740,7 +748,7 @@ class StockBot:
         """
         Wait until the next trade interval. Each second checks if a new closing price is available.
         """
-        next_trade_time = datetime.now(pytz.UTC) + timedelta(seconds=TRADE_INTERVAL_SECONDS)
+        next_trade_time = self.last_trade_interval + timedelta(seconds=TRADE_INTERVAL_SECONDS)
         while datetime.now(pytz.UTC) < next_trade_time:
             self.set_latest_minute_closed_price()
             time.sleep(1)
@@ -753,12 +761,11 @@ class StockBot:
         minutes_until_close = get_minutes_until_market_close()
         log_output(f"Beginning bot, minutes until market close: {minutes_until_close}")
         while True:
-            clock = ALPACA_API.get_clock()
-            if clock.is_open:
-                if self.start_time is None:
-                    self.start_time = datetime.now(pytz.UTC)
-                minutes_until_close = get_minutes_until_market_close(clock=clock)
-                try:
+            try:
+                clock = ALPACA_API.get_clock()
+                if clock.is_open:
+                    self.last_trade_interval = datetime.now(pytz.UTC)
+                    minutes_until_close = get_minutes_until_market_close(clock=clock)
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
                     self.set_all_emas()
@@ -771,35 +778,27 @@ class StockBot:
                     else:
                         self.update()
 
-                except APIError as e:
-                    log_output(f"Cancelling all orders due to API Error: {e}")
-                    outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
-                    for order in outstanding_orders:
-                        log_output(f"Cancelling outstanding {order.side} order found for {self.symbol}:")
-                        try:
-                            ALPACA_API.cancel_order(order.id)
-                        except Exception as e:
-                            log_output(f"Error cancelling order: {e}")
+                    self.wait_for_next_trade_interval()
+                else:
+                    five_minute_processed = False
+                    self.current_price = None
+                    # self.log_trades()
+                    self.archive_logs()
+                    log_headers()
+                    wait_for_market_open()
+            except APIError as e:
+                # Seems to be a bug in Alpaca API
+                if "Internal Server Error" in str(e):
+                    log_output("Alpaca API returned an internal server error. Retrying in 5 seconds...")
+                    time.sleep(5)
+                else:
+                    log_output(f"API error: {e}")
 
-                except RuntimeError as e:
-                    log_output(f"Runtime error: {e}")
+            except RuntimeError as e:
+                log_output(f"Runtime error: {e}")
 
-                except Exception as e:
-                    log_output(f"An unexpected error occurred: {e}")
-
-                self.wait_for_next_trade_interval()
-            else:
-                five_minute_processed = False
-                self.current_price = None
-                self.start_time = None
-                # Log the trades
-                # orders = get_orders_for_day(self.symbol)
-                # for order in orders:
-                #     log_output(f"{order['submitted_time']}, \"\", {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
-                self.archive_logs()
-
-                log_headers()
-                wait_for_market_open()
+            except Exception as e:
+                log_output(f"An unexpected error occurred: {e}")
 
 
 def main():
