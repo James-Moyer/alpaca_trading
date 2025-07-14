@@ -53,7 +53,7 @@ PLOT_FILE = "plot.log"
 TRADES_FILE = "trades.log"
 SLOPES_FILE = "slopes_minute.log"
 
-OUTPUT_FILES = [LOG_FILE, PLOT_FILE]
+OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADES_FILE]
 
 def calculate_smoothing_factor(period):
     """Calculate the smoothing factor for EMA."""
@@ -764,7 +764,7 @@ class StockBot:
                 else:
                     five_minute_processed = False
                     self.current_price = None
-                    # self.log_trades()
+                    self.log_trades()
                     self.archive_logs()
                     log_headers()
                     wait_for_market_open()
