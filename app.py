@@ -31,14 +31,16 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-PERIODS = [13, 20, 30, 50]  # EMA periods to calculate
+PERIODS = [50]  # EMA periods to calculate
+PERIOD_FOR_CROSSING = 50
+
 TRADE_INTERVAL_SECONDS = 30 # Interval in seconds to process trades
 SLOPE_MINUTES = [5]
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 NUM_SECONDS_FOR_EXIT_CONDITION = 10  # Number of seconds to check for exit conditions
 CONSECUTIVE_TICKS_FOR_EXIT = 2  # Number of consecutive ticks to check for exit conditions
 
-MINUTES_UNTIL_TRADING_BEGINS = 10
+MINUTES_UNTIL_TRADING_BEGINS = 5
 OUTLIER_PERCENTAGE = 0.2  # Percentage change to consider a price outlier
 
 SLOPE_LOWER_BOUND = -0.0015
@@ -584,9 +586,8 @@ class StockBot:
         """
         Check if the conditions to enter a short position are met.
         """
-        if self.slope_within_bounds or self.slope_above_bounds:
-            if self.ema_5_5_minute_slope is not None and self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
-                return True
+        if not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+            return True
         return False
 
 
@@ -594,9 +595,8 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if self.slope_within_bounds or self.slope_below_bounds:
-            if self.ema_5_5_minute_slope is not None and self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
-                return True
+        if not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+            return True
         return False
 
 
@@ -604,33 +604,15 @@ class StockBot:
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
 
-        # self.update_slope_data()
         self.log_price_data()
 
-        # if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
-        #     if self.check_exit_conditions():
-        #         self.reset_to_zero_shares()
-        #     else:
-        #         if self.check_enter_long_condition():
-        #             log_output(f"Conditions met to enter long position for {self.symbol}.")
-        #             self.buy_max_shares()
-        #         elif self.check_enter_short_condition():
-        #             log_output(f"Conditions met to enter short position for {self.symbol}.")
-        #             self.sell_max_shares()
-
-        #         if self.ema_5_5_minute_slope is not None:
-        #             if self.ema_5_5_minute_slope >= SLOPE_LOWER_BOUND and self.ema_5_5_minute_slope <= SLOPE_UPPER_BOUND:
-        #                 self.slope_within_bounds = True
-        #                 self.slope_above_bounds = False
-        #                 self.slope_below_bounds = False
-        #             elif self.ema_5_5_minute_slope < SLOPE_LOWER_BOUND:
-        #                 self.slope_within_bounds = False
-        #                 self.slope_above_bounds = False
-        #                 self.slope_below_bounds = True
-        #             elif self.ema_5_5_minute_slope > SLOPE_UPPER_BOUND:
-        #                 self.slope_within_bounds = False
-        #                 self.slope_above_bounds = True
-        #                 self.slope_below_bounds = False
+        if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
+            if self.check_enter_long_condition():
+                log_output(f"Conditions met to enter long position for {self.symbol}.")
+                self.buy_max_shares()
+            elif self.check_enter_short_condition():
+                log_output(f"Conditions met to enter short position for {self.symbol}.")
+                self.sell_max_shares()
 
 
     def set_latest_minute_closed_price(self):
