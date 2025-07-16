@@ -237,6 +237,7 @@ def get_orders_for_day(symbol, day=None):
         order_data.append({
             'side': order.side,
             'submitted_time': submitted_time_cst,
+            'submitted_price': 0, # TODO
             'filled_time': filled_time_cst,
             'filled_price': filled_price,
             'symbol': order.symbol,
@@ -355,7 +356,7 @@ class StockBot:
             num_shares = get_max_quantity_long(self.symbol)
             if num_shares > 0:
                 if type == 'limit':
-                    price_to_buy = round(self.ema_13, 2)
+                    price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
                     log_output(f"Attempting to buy {num_shares} of {self.symbol} at ${price_to_buy}")
                     ALPACA_API.submit_order(
                         symbol=self.symbol,
@@ -393,7 +394,7 @@ class StockBot:
         num_shares_to_sell = get_shares_held(self.symbol)
         if num_shares_to_sell > 0:
             if type == 'limit':
-                price_to_sell = round(self.current_price, 2)
+                price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
                 log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at ${price_to_sell}")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
@@ -513,10 +514,10 @@ class StockBot:
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held < 0:
-            self.perform_trade('buy', type='market')
+            self.perform_trade('buy', type='limit')
             self.wait_for_order_fill('buy')
 
-        self.perform_trade('buy', type='market')
+        self.perform_trade('buy', type='limit')
             
         self.holding_long = True
         self.holding_short = False
@@ -526,11 +527,11 @@ class StockBot:
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held > 0:
-            self.perform_trade('sell', type='market')
+            self.perform_trade('sell', type='limit')
             self.wait_for_order_fill('sell')
-            self.perform_trade('sell', type='market')
+            self.perform_trade('sell', type='limit')
         elif num_shares_held == 0:
-            self.perform_trade('sell', type='market')
+            self.perform_trade('sell', type='limit')
         else:
             log_output(f"Already in a shorted position ({num_shares_held}) for {self.symbol}.")
 
@@ -586,7 +587,7 @@ class StockBot:
         """
         Check if the conditions to enter a short position are met.
         """
-        if not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+        if not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
             return True
         return False
 
@@ -595,7 +596,7 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+        if not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
             return True
         return False
 
@@ -603,6 +604,15 @@ class StockBot:
     def update(self):
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
+
+        # Initial condition so we don't trade on the first tick
+        if not self.holding_long and not self.holding_short:
+            if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+                log_output(f"Initial condition met for {self.symbol}, entering long position.")
+                self.holding_long = True
+            elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+                log_output(f"Initial condition met for {self.symbol}, entering short position.")
+                self.holding_short = True
 
         self.log_price_data()
 
@@ -755,7 +765,7 @@ class StockBot:
 
                     if minutes_until_close <= 5:
                         if not five_minute_processed:
-                            # self.do_five_minute_from_close_processing()
+                            self.do_five_minute_from_close_processing()
                             five_minute_processed = True
                     else:
                         self.update()
