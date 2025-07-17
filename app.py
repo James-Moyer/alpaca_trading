@@ -55,6 +55,8 @@ SLOPES_FILE = "slopes_minute.log"
 
 OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADES_FILE]
 
+EASTERN_TZ = ZoneInfo("America/New_York")
+
 def calculate_smoothing_factor(period):
     """Calculate the smoothing factor for EMA."""
     return 2 / (period + 1)
@@ -81,7 +83,7 @@ def build_trades_header():
     """Build the header for trades log."""
     return "submitted time, submitted price, filled time, filled price, action, symbol, shares"
 
-def build_header(file):
+def build_header(file) -> str:
     if file == SLOPES_FILE:
         return build_slopes_header()
     elif file == PLOT_FILE:
@@ -103,7 +105,7 @@ def log_output(message, file=LOG_FILE, log_time=True):
         else:
             f.write(f"{message}\n")
 
-def get_max_quantity_long(symbol):
+def get_max_quantity_long(symbol) -> int:
     """Get the maximum quantity of shares that can be bought."""
     account = ALPACA_API.get_account()
     buying_power = float(account.buying_power)
@@ -111,7 +113,7 @@ def get_max_quantity_long(symbol):
     max_quantity = int(buying_power / current_price)
     return max_quantity
 
-def get_max_quantity_short(symbol):
+def get_max_quantity_short(symbol) -> int:
     """Get the maximum quantity of shares that can be shorted."""
     account = ALPACA_API.get_account()
     cash = float(account.cash)
@@ -119,7 +121,7 @@ def get_max_quantity_short(symbol):
     max_quantity = int(cash / current_price)
     return max_quantity
 
-def get_shares_held(symbol):
+def get_shares_held(symbol) -> int:
     """Get the number of shares held for a symbol."""
     positions = ALPACA_API.list_positions()
     for position in positions:
@@ -127,18 +129,26 @@ def get_shares_held(symbol):
             return int(position.qty)
     return 0
 
-def get_latest_bars(symbol, minutes):
+def get_latest_bars(symbol, minutes) -> list:
     """Get the latest bars for a symbol from the last minutes specified."""
-    now = datetime.now(pytz.UTC)
+    now = datetime.now(EASTERN_TZ)
     start = now - timedelta(minutes=minutes)
+
+    # Ensure start is after the market open time
+    market_open_time = get_market_open_time()
+    if start < market_open_time:
+        start = market_open_time
     end = now
 
-    bars = ALPACA_API.get_bars(symbol, TimeFrame.Minute, start=start.isoformat(), end=end.isoformat(), feed='iex')
-    if not bars:
-        return []
-    return bars
+    if end >= start:
+        bars = ALPACA_API.get_bars(symbol, TimeFrame.Minute, start=start.isoformat(), end=end.isoformat(), feed='iex')
+        if bars:
+            return bars  
+    else:
+        log_output(f"End time {end} is before start time {start}. No bars fetched for {symbol}.")  
+    return []
 
-def get_minutes_since(utc_datetime: datetime):
+def get_minutes_since(utc_datetime: datetime) -> int:
     """
     Get the number of minutes since a given UTC datetime.
     :param utc_datetime: A datetime object in UTC.
@@ -148,7 +158,7 @@ def get_minutes_since(utc_datetime: datetime):
     time_difference = now - utc_datetime
     return ceil(time_difference.total_seconds() / 60)
 
-def get_seconds_since(utc_datetime: datetime):
+def get_seconds_since(utc_datetime: datetime) -> int:
     """
     Get the number of seconds since a given UTC datetime.
     :param utc_datetime: A datetime object in UTC.
@@ -158,7 +168,7 @@ def get_seconds_since(utc_datetime: datetime):
     time_difference = now - utc_datetime
     return time_difference.total_seconds()
 
-def get_minutes_until_market_open():
+def get_minutes_until_market_open() -> int:
     """Get the time until the market opens."""
     clock = ALPACA_API.get_clock()
     next_opening_time = clock.next_open.astimezone(pytz.UTC)
@@ -166,7 +176,7 @@ def get_minutes_until_market_open():
     time_until_open = (next_opening_time - now).total_seconds() / 60
     return ceil(time_until_open)
 
-def get_minutes_until_market_close(clock=None):
+def get_minutes_until_market_close(clock=None) -> int:
     """Get the time until the market closes."""
     if clock is None:
         clock = ALPACA_API.get_clock()
@@ -175,25 +185,33 @@ def get_minutes_until_market_close(clock=None):
     time_until_close = (next_closing_time - now).total_seconds() / 60
     return ceil(time_until_close)
 
-def get_minutes_from_market_open(day_str=None):
+def get_market_open_time(day_str=None) -> datetime:
     """
-    day_str: YYYY-MM-DD format string or None for today.
+    Get the market open time in ET for a given day.
+    :param day_str: YYYY-MM-DD format string or None for today.
+    :return: Market open time as a datetime object in Eastern Time.
     """
-    eastern_tz = ZoneInfo("America/New_York")
-
     if day_str is None:
-        day_str = datetime.now(pytz.UTC).astimezone(eastern_tz).strftime('%Y-%m-%d')
+        day_str = datetime.now(pytz.UTC).astimezone(EASTERN_TZ).strftime('%Y-%m-%d')
 
     # Get today's calendar entry
     calendar = ALPACA_API.get_calendar(start=day_str, end=day_str)
     if not calendar:
-        raise RuntimeError("No market calendar data for today.")
+        raise RuntimeError(f"No market calendar data for {day_str}.")
     
     market_open = calendar[0].open  # e.g., '09:30'
     market_open_datetime = datetime.strptime(f"{day_str} {market_open}", '%Y-%m-%d %H:%M:%S')
-    market_open_datetime = market_open_datetime.replace(tzinfo=eastern_tz) # Make it timezone-aware
+    return market_open_datetime.replace(tzinfo=EASTERN_TZ)  # Make it timezone-aware
 
-    now_et = datetime.now(eastern_tz)
+def get_minutes_from_market_open(day_str=None):
+    """
+    Get the number of minutes since the market opened on a given day. If market has not opened yet,
+    return value will be negative.
+    day_str: YYYY-MM-DD format string or None for today.
+    """
+    market_open_datetime = get_market_open_time(day_str)
+
+    now_et = datetime.now(EASTERN_TZ)
     minutes_since_open = (now_et - market_open_datetime).total_seconds() / 60
 
     return floor(minutes_since_open)
@@ -212,13 +230,10 @@ def get_orders_for_day(symbol, day=None):
     :param day: datetime.date object (defaults to today) in ET
     :return: List of dicts with filled price (if applicable) and time
     """
-    eastern_tz = ZoneInfo("America/New_York")
-
     if day is None:
-        # use eastern timezone
-        day = datetime.now(eastern_tz).date()
+        day = datetime.now(EASTERN_TZ).date()
 
-    start = datetime.combine(day, datetime.min.time(), tzinfo=eastern_tz)
+    start = datetime.combine(day, datetime.min.time(), tzinfo=EASTERN_TZ)
     end = start + timedelta(days=1)
     orders = ALPACA_API.list_orders(
         status='all',
@@ -507,7 +522,7 @@ class StockBot:
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held < 0:
-            self.perform_trade('buy', type='limit')
+            self.perform_trade('buy', type='market')
             self.wait_for_order_fill('buy')
 
         self.perform_trade('buy', type='limit')
@@ -520,7 +535,7 @@ class StockBot:
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held > 0:
-            self.perform_trade('sell', type='limit')
+            self.perform_trade('sell', type='market')
             self.wait_for_order_fill('sell')
             self.perform_trade('sell', type='limit')
         elif num_shares_held == 0:
@@ -598,18 +613,18 @@ class StockBot:
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
 
-        # Initial condition so we don't trade on the first tick
-        if not self.holding_long and not self.holding_short:
-            if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
-                log_output(f"Initial condition met for {self.symbol}, entering long position.")
-                self.holding_long = True
-            elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
-                log_output(f"Initial condition met for {self.symbol}, entering short position.")
-                self.holding_short = True
-
         self.log_price_data()
 
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
+            # Initial condition so we don't trade on the first tick
+            if not self.holding_long and not self.holding_short:
+                if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+                    log_output(f"Initial condition met for {self.symbol}, entering long position.")
+                    self.holding_long = True
+                elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+                    log_output(f"Initial condition met for {self.symbol}, entering short position.")
+                    self.holding_short = True
+
             if self.check_enter_long_condition():
                 log_output(f"Conditions met to enter long position for {self.symbol}.")
                 self.buy_max_shares()
