@@ -41,7 +41,7 @@ NUM_SECONDS_FOR_EXIT_CONDITION = 10  # Number of seconds to check for exit condi
 CONSECUTIVE_TICKS_FOR_EXIT = 2  # Number of consecutive ticks to check for exit conditions
 
 MINUTES_UNTIL_TRADING_BEGINS = 5
-OUTLIER_PERCENTAGE = 0.2  # Percentage change to consider a price outlier
+OUTLIER_PERCENTAGE = 0.3  # Percentage change to consider a price outlier
 
 SLOPE_LOWER_BOUND = -0.0015
 SLOPE_UPPER_BOUND = 0.0015
@@ -353,79 +353,72 @@ class StockBot:
         """
         shares_held = get_shares_held(self.symbol)
         if shares_held >= 0:
-            num_shares = get_max_quantity_long(self.symbol)
-            if num_shares > 0:
-                if type == 'limit':
-                    price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
-                    log_output(f"Attempting to buy {num_shares} of {self.symbol} at ${price_to_buy}")
-                    ALPACA_API.submit_order(
-                        symbol=self.symbol,
-                        qty=num_shares,
-                        side='buy',
-                        type='limit',
-                        limit_price=price_to_buy,
-                        time_in_force='day'
-                    )
-                elif type == 'market':
-                    log_output(f"Attempting to buy {num_shares} of {self.symbol} at market price")
-                    ALPACA_API.submit_order(
-                        symbol=self.symbol,
-                        qty=num_shares,
-                        side='buy',
-                        type='market',
-                        time_in_force='day'
-                    )
-            else:
-                log_output(f"Ignoring buy request for {self.symbol} as no shares can be bought.")
+            shares_to_buy = get_max_quantity_long(self.symbol)
         else:
-            # close the short position
-            num_shares_to_close = abs(shares_held)
-            log_output(f"Attempting to close short position of {num_shares_to_close} of {self.symbol} at market price")
-            ALPACA_API.submit_order(
-                symbol=self.symbol,
-                qty=num_shares_to_close,
-                side='buy',
-                type='market',
-                time_in_force='day'
-            )
+            log_output(f"About to close short position.")
+            shares_to_buy = abs(shares_held)
+
+        if shares_to_buy > 0:
+            if type == 'limit':
+                price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+                log_output(f"Attempting to buy {shares_to_buy} of {self.symbol} at ${price_to_buy}")
+                ALPACA_API.submit_order(
+                    symbol=self.symbol,
+                    qty=shares_to_buy,
+                    side='buy',
+                    type='limit',
+                    limit_price=price_to_buy,
+                    time_in_force='day'
+                )
+            elif type == 'market':
+                log_output(f"Attempting to buy {shares_to_buy} of {self.symbol} at market price")
+                ALPACA_API.submit_order(
+                    symbol=self.symbol,
+                    qty=shares_to_buy,
+                    side='buy',
+                    type='market',
+                    time_in_force='day'
+                )
+            else:
+                raise ValueError("Invalid order type. Use 'limit' or 'market'.")
+        else:
+            log_output(f"Ignoring buy request for {self.symbol} as no shares to buy.")
 
 
     def sell(self, type='limit'):
-        num_shares_to_sell = get_shares_held(self.symbol)
-        if num_shares_to_sell > 0:
-            if type == 'limit':
-                price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
-                log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at ${price_to_sell}")
-                ALPACA_API.submit_order(
-                    symbol=self.symbol,
-                    qty=num_shares_to_sell,
-                    side='sell',
-                    type='limit',
-                    limit_price=price_to_sell,
-                    time_in_force='gtc'
-                )
-            elif type == 'market':
-                log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at market price")
-                ALPACA_API.submit_order(
-                    symbol=self.symbol,
-                    qty=num_shares_to_sell,
-                    side='sell',
-                    type='market',
-                    time_in_force='gtc'
-                )
-        elif num_shares_to_sell == 0:
-            num_shares_to_short = get_max_quantity_short(self.symbol)
-            if num_shares_to_short > 0:
-                log_output(f"Attempting to short sell {num_shares_to_short} of {self.symbol} at market price")
-                ALPACA_API.submit_order(
-                    symbol=self.symbol,
-                    qty=num_shares_to_short,
-                    side='sell',
-                    type='market',
-                    time_in_force='gtc'
-                )
+        num_shares_held = get_shares_held(self.symbol)
+
+        if num_shares_held > 0:
+            num_shares_to_sell = num_shares_held
+        elif num_shares_held == 0:
+            log_output(f"About to short sell.")
+            num_shares_to_sell = get_max_quantity_short(self.symbol)
         else:
-            log_output(f"Ignoring duplicate short request for {self.symbol} as {num_shares_to_sell} are held.")
+            log_output(f"Cannot sell {self.symbol} as it is currently shorted with {num_shares_held} shares held.")
+            return
+        
+        if type == 'limit':
+            price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at ${price_to_sell}")
+            ALPACA_API.submit_order(
+                symbol=self.symbol,
+                qty=num_shares_to_sell,
+                side='sell',
+                type='limit',
+                limit_price=price_to_sell,
+                time_in_force='gtc'
+            )
+        elif type == 'market':
+            log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at market price")
+            ALPACA_API.submit_order(
+                symbol=self.symbol,
+                qty=num_shares_to_sell,
+                side='sell',
+                type='market',
+                time_in_force='gtc'
+            )
+        else:
+            raise ValueError("Invalid order type. Use 'limit' or 'market'.")
 
 
     def perform_trade(self, action, type='limit'):
