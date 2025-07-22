@@ -301,16 +301,6 @@ class StockBot:
 
         self.last_trade_interval = None  # Last time trades were processed
 
-        # TODO remove these ----------------------------------------
-        self.ema_5 = None
-        self.ema_5_values_by_minute = []
-        self.ema_5_5_slope_values_by_second = []
-        self.ema_5_5_minute_slope_values_by_second = []
-        self.ema_5_5_minute_slope = None
-        self.slope_within_bounds = False
-        self.slope_above_bounds = False
-        self.slope_below_bounds = False
-        # END TODO remove these ------------------------------------
 
         self.initialize_ema_variables()
         self.last_ema_minute = None # a datetime when the last EMA was calculated
@@ -472,15 +462,6 @@ class StockBot:
             log_str = log_str.rstrip(", ")
             log_output(log_str, file=PLOT_FILE)
 
-            # log_str = ""
-            # for period in SLOPE_MINUTES:
-            #     slope_value = getattr(self, f'ema_5_{period}_minute_slope', None)
-            #     if slope_value is None:
-            #         return
-            #     log_str += f"{slope_value:.4f}, "
-            # log_str = log_str.rstrip(", ")
-            # log_output(log_str, file=SLOPES_FILE)
-
 
     def update_slope_data(self):
         """
@@ -547,48 +528,11 @@ class StockBot:
         self.holding_short = True
 
 
-    def set_latest_minute_ema(self):
-        if self.ema_5 is not None:
-            now = datetime.now(pytz.UTC)
-            if self.last_ema_minute is None:
-                self.last_ema_minute = now
-
-                self.ema_5_values_by_minute.append(self.ema_5)
-            else:
-                if get_seconds_since(self.last_ema_minute) >= 60:
-                    self.last_ema_minute = now
-                    self.ema_5_values_by_minute.append(self.ema_5)
-                    if len(self.ema_5_values_by_minute) > max(SLOPE_MINUTES):
-                        self.ema_5_values_by_minute.pop(0)
-
-
     def check_exit_conditions(self):
         """
         Check if the exit conditions are met for the current position.
         """
-        if not self.ema_5_5_minute_slope_values_by_second:
-            log_output(f"WARNING: No slope data available for {self.symbol}. Cannot check exit conditions.")
-            return False
-
-        if not len(self.ema_5_5_minute_slope_values_by_second) == NUM_SECONDS_FOR_EXIT_CONDITION + CONSECUTIVE_TICKS_FOR_EXIT:
-            log_output(f"WARNING: Not enough slope data to check exit conditions for {self.symbol}. Expected {NUM_SECONDS_FOR_EXIT_CONDITION + CONSECUTIVE_TICKS_FOR_EXIT} seconds, got {len(self.ema_5_5_minute_slope_values_by_second)}.")
-            return False
-        
-        previous_slopes = self.ema_5_5_minute_slope_values_by_second[:NUM_SECONDS_FOR_EXIT_CONDITION]
-        consecutive_slopes = self.ema_5_5_minute_slope_values_by_second[-CONSECUTIVE_TICKS_FOR_EXIT:]
-        if self.holding_long:
-            min_of_previous_slopes = min(previous_slopes)
-            if all(slope < min_of_previous_slopes for slope in consecutive_slopes):
-                log_output(f"Exit condition met for long position in {self.symbol}.")
-                return True
-
-        elif self.holding_short:
-            max_of_previous_slopes = max(previous_slopes)
-            if all(slope > max_of_previous_slopes for slope in consecutive_slopes):
-                log_output(f"Exit condition met for short position in {self.symbol}.")
-                return True
-
-        return False
+        pass
 
 
     def check_enter_short_condition(self):
@@ -636,17 +580,20 @@ class StockBot:
     def set_latest_minute_closed_price(self):
         """
         Sets the latest closed price (by minute) for a symbol.
-        """        
-        now = datetime.now(pytz.UTC)
-        five_minutes_ago = now - timedelta(minutes=5)
-        bars = ALPACA_API.get_bars(self.symbol, TimeFrame.Minute, start=five_minutes_ago.isoformat(), end=now.isoformat(), feed='iex')
+        """
+        minutes_back = 5
+        bars = get_latest_bars(self.symbol, minutes_back)
         if bars:
             closing_price, closing_time = bars[-1].c, bars[-1].t
-            if closing_time != self.last_minute_closed:
-                self.fill_in_missing_prices(closing_price, closing_time)
+            # Don't fill in missing prices if it's a new day
+            if closing_time.date() != self.last_minute_closed.date():
                 self.add_historical_price(closing_price, closing_time)
+            else:
+                if closing_time != self.last_minute_closed:
+                    self.fill_in_missing_prices(closing_price, closing_time)
+                    self.add_historical_price(closing_price, closing_time)
         else:
-            log_output(f"No bars found for {self.symbol} between {five_minutes_ago} and {now}.")
+            log_output(f"No bars found for {self.symbol} for last {minutes_back} minutes. Cannot set latest closed price.")
 
 
     def set_current_price(self):
@@ -769,7 +716,6 @@ class StockBot:
                     self.set_latest_minute_closed_price()
                     self.set_current_price()
                     self.set_all_emas()
-                    # self.set_latest_minute_ema()
 
                     if minutes_until_close <= 5:
                         if not five_minute_processed:
