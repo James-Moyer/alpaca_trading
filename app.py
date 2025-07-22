@@ -586,7 +586,10 @@ class StockBot:
         if bars:
             closing_price, closing_time = bars[-1].c, bars[-1].t
             # Don't fill in missing prices if it's a new day
-            if closing_time.date() != self.last_minute_closed.date():
+            if self.last_minute_closed is None:
+                self.fill_in_missing_prices(closing_price, closing_time)
+                self.add_historical_price(closing_price, closing_time)
+            elif closing_time.date() != self.last_minute_closed.date():
                 self.add_historical_price(closing_price, closing_time)
             else:
                 if closing_time != self.last_minute_closed:
