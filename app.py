@@ -35,23 +35,16 @@ PERIODS = [50]  # EMA periods to calculate
 PERIOD_FOR_CROSSING = 50
 
 TRADE_INTERVAL_SECONDS = 30 # Interval in seconds to process trades
-SLOPE_MINUTES = [5]
 NUM_CLOSING_PRICES = max(PERIODS) - 1
-NUM_SECONDS_FOR_EXIT_CONDITION = 10  # Number of seconds to check for exit conditions
-CONSECUTIVE_TICKS_FOR_EXIT = 2  # Number of consecutive ticks to check for exit conditions
 
 MINUTES_UNTIL_TRADING_BEGINS = 5
-OUTLIER_PERCENTAGE = 0.3  # Percentage change to consider a price outlier
-
-SLOPE_LOWER_BOUND = -0.0015
-SLOPE_UPPER_BOUND = 0.0015
+OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 SYMBOL = "QQQ"
 
 LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
 TRADES_FILE = "trades.log"
-SLOPES_FILE = "slopes_minute.log"
 
 OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADES_FILE]
 
@@ -65,12 +58,6 @@ def calculate_ema(current_price, prev_ema, smoothing_factor):
     """Calculate EMA given current price and previous EMA."""
     return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
 
-def build_slopes_header():
-    """Build the header for the slopes file."""
-    header = "Time"
-    for period in SLOPE_MINUTES:
-        header += f", {period} minute slope"
-    return header
 
 def build_plot_header():
     """Build the header for the plot file."""
@@ -84,9 +71,7 @@ def build_trades_header():
     return "submitted time, submitted price, filled time, filled price, action, symbol, shares"
 
 def build_header(file) -> str:
-    if file == SLOPES_FILE:
-        return build_slopes_header()
-    elif file == PLOT_FILE:
+    if file == PLOT_FILE:
         return build_plot_header()
     elif file == TRADES_FILE:
         return build_trades_header()
@@ -463,29 +448,6 @@ class StockBot:
             log_output(log_str, file=PLOT_FILE)
 
 
-    def update_slope_data(self):
-        """
-        Update the slope data based on the current EMA values.
-        """
-        ema_5_values = self.ema_5_values_by_minute + [self.ema_5]
-
-        for period in SLOPE_MINUTES:
-            num_data_points = period + 1
-            if len(ema_5_values) >= num_data_points:
-                data_points = ema_5_values[-num_data_points:]
-                slope = best_fit_slope(data_points)
-                setattr(self, f'ema_5_{period}_minute_slope', slope)
-
-                # this is for maintaining slopes for the last 12 seconds
-                slope_list = getattr(self, f'ema_5_{period}_minute_slope_values_by_second', [])
-                slope_list.append(slope)
-                if len(slope_list) > NUM_SECONDS_FOR_EXIT_CONDITION + CONSECUTIVE_TICKS_FOR_EXIT:
-                    slope_list.pop(0)
-                setattr(self, f'ema_5_{period}_minute_slope_values_by_second', slope_list)
-            else:
-                log_output(f"WARNING: Not enough data to calculate {period}-minute slope for {self.symbol}. Expected at least {num_data_points} data points, got {len(ema_5_values)}.")
-
-
     def wait_for_order_fill(self, order_side):
         """
         Wait until the order is filled.
@@ -552,29 +514,6 @@ class StockBot:
             return True
         return False
 
-
-    def update(self):
-        if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
-            return
-
-        self.log_price_data()
-
-        if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
-            # Initial condition so we don't trade on the first tick
-            if not self.holding_long and not self.holding_short:
-                if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
-                    log_output(f"Initial condition met for {self.symbol}, entering long position.")
-                    self.holding_long = True
-                elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
-                    log_output(f"Initial condition met for {self.symbol}, entering short position.")
-                    self.holding_short = True
-
-            if self.check_enter_long_condition():
-                log_output(f"Conditions met to enter long position for {self.symbol}.")
-                self.buy_max_shares()
-            elif self.check_enter_short_condition():
-                log_output(f"Conditions met to enter short position for {self.symbol}.")
-                self.sell_max_shares()
 
 
     def set_latest_minute_closed_price(self):
@@ -670,6 +609,7 @@ class StockBot:
         """
         self.reset_to_zero_shares()
 
+
     def log_trades(self):
         """
         Log the trades for the day.
@@ -677,6 +617,7 @@ class StockBot:
         orders = get_orders_for_day(self.symbol)
         for order in orders:
             log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
+
 
     def archive_logs(self):
         today = date.today()
@@ -694,6 +635,7 @@ class StockBot:
             if os.path.exists(file):
                 shutil.move(file, os.path.join(output_folder_path, file))
 
+
     def wait_for_next_trade_interval(self):
         """
         Wait until the next trade interval. Each second checks if a new closing price is available.
@@ -702,6 +644,38 @@ class StockBot:
         while datetime.now(pytz.UTC) < next_trade_time:
             self.set_latest_minute_closed_price()
             time.sleep(1)
+
+
+    def close_day(self):
+        self.current_price = None
+        self.log_trades()
+        self.archive_logs()
+        log_headers()
+
+
+    def update(self):
+        if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
+            return
+
+        self.log_price_data()
+
+        if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
+            # Initial condition so we don't trade on the first tick
+            if not self.holding_long and not self.holding_short:
+                if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+                    log_output(f"Initial condition met for {self.symbol}, entering long position.")
+                    self.holding_long = True
+                elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+                    log_output(f"Initial condition met for {self.symbol}, entering short position.")
+                    self.holding_short = True
+
+            if self.check_enter_long_condition():
+                log_output(f"Conditions met to enter long position for {self.symbol}.")
+                self.buy_max_shares()
+            elif self.check_enter_short_condition():
+                log_output(f"Conditions met to enter short position for {self.symbol}.")
+                self.sell_max_shares()
+
 
     def begin(self):
         """
@@ -729,11 +703,8 @@ class StockBot:
 
                     self.wait_for_next_trade_interval()
                 else:
+                    self.close_day()
                     five_minute_processed = False
-                    self.current_price = None
-                    self.log_trades()
-                    self.archive_logs()
-                    log_headers()
                     wait_for_market_open()
             except APIError as e:
                 # Seems to be a bug in Alpaca API
