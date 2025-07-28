@@ -38,6 +38,7 @@ TRADE_INTERVAL_SECONDS = 30 # Interval in seconds to process trades
 NUM_CLOSING_PRICES = max(PERIODS) - 1
 
 MINUTES_UNTIL_TRADING_BEGINS = 5
+MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 SYMBOL = "QQQ"
@@ -281,6 +282,7 @@ class StockBot:
         self.current_price = None
         self.stock_closing_minute_prices = []
 
+        self.position_initialized = False
         self.holding_long = False
         self.holding_short = False
 
@@ -290,10 +292,12 @@ class StockBot:
         self.initialize_ema_variables()
         self.last_ema_minute = None # a datetime when the last EMA was calculated
         self.initialize_historical_minutes_closes()
-    
+
+
     def initialize_ema_variables(self):
         for period in PERIODS:
             setattr(self, f'ema_{period}', None)
+
 
     def initialize_historical_minutes_closes(self):
         """
@@ -490,18 +494,11 @@ class StockBot:
         self.holding_short = True
 
 
-    def check_exit_conditions(self):
-        """
-        Check if the exit conditions are met for the current position.
-        """
-        pass
-
-
     def check_enter_short_condition(self):
         """
         Check if the conditions to enter a short position are met.
         """
-        if not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
+        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
             return True
         return False
 
@@ -510,10 +507,9 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
+        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
             return True
         return False
-
 
 
     def set_latest_minute_closed_price(self):
@@ -646,8 +642,25 @@ class StockBot:
             time.sleep(1)
 
 
+    def enter_long_position(self):
+        log_output(f"Entering long position for {self.symbol}.")
+        self.buy_max_shares()
+
+
+    def enter_short_position(self):
+        log_output(f"Entering short position for {self.symbol}.")
+        self.sell_max_shares()
+
+
+    def allowed_to_enter_trade(self):
+        if get_minutes_until_market_close() <= MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES:
+            return False
+        return True
+
+
     def close_day(self):
         self.current_price = None
+        self.position_initialized = False
         self.log_trades()
         self.archive_logs()
         log_headers()
@@ -661,20 +674,28 @@ class StockBot:
 
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             # Initial condition so we don't trade on the first tick
-            if not self.holding_long and not self.holding_short:
+            if not self.position_initialized:
                 if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
                     log_output(f"Initial condition met for {self.symbol}, entering long position.")
                     self.holding_long = True
+                    self.holding_short = False
                 elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
                     log_output(f"Initial condition met for {self.symbol}, entering short position.")
                     self.holding_short = True
+                    self.holding_long = False
+                self.position_initialized = True
 
             if self.check_enter_long_condition():
-                log_output(f"Conditions met to enter long position for {self.symbol}.")
-                self.buy_max_shares()
+                if self.allowed_to_enter_trade():
+                    self.enter_long_position()
+                else:
+                    self.reset_to_zero_shares()
+
             elif self.check_enter_short_condition():
-                log_output(f"Conditions met to enter short position for {self.symbol}.")
-                self.sell_max_shares()
+                if self.allowed_to_enter_trade():
+                    self.enter_short_position()
+                else:
+                    self.reset_to_zero_shares()
 
 
     def begin(self):
@@ -709,27 +730,34 @@ class StockBot:
             except APIError as e:
                 # Seems to be a bug in Alpaca API
                 if "Internal Server Error" in str(e):
-                    log_output("Alpaca API returned an internal server error. Retrying in 5 seconds...")
-                    time.sleep(5)
+                    log_output("Alpaca API returned an internal server error. Retrying in 1 second...")
+                    time.sleep(1)
                 else:
                     log_output(f"API error: {e}")
+                    time.sleep(1)
 
             except RuntimeError as e:
                 log_output(f"Runtime error: {e}")
+                time.sleep(1)
 
             except Exception as e:
                 log_output(f"An unexpected error occurred: {e}")
+                time.sleep(1)
 
 
 def main():
     while True:
-        if ALPACA_API.get_clock().is_open:
-            bot = StockBot(SYMBOL, log=True) 
-            bot.begin()
-            break
-        else:
-            wait_for_market_open()
-            log_headers()
+        try:
+            if ALPACA_API.get_clock().is_open:
+                bot = StockBot(SYMBOL, log=True) 
+                bot.begin()
+                break
+            else:
+                wait_for_market_open()
+                log_headers()
+        except APIError as e:
+            log_output(f"API error while starting bot: {e}, retrying in 1 second...")
+            time.sleep(1)
 
 
 if __name__ == "__main__":
