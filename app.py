@@ -59,7 +59,6 @@ def calculate_ema(current_price, prev_ema, smoothing_factor):
     """Calculate EMA given current price and previous EMA."""
     return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
 
-
 def build_plot_header():
     """Build the header for the plot file."""
     header = "Time, Stock"
@@ -115,6 +114,58 @@ def get_shares_held(symbol) -> int:
             return int(position.qty)
     return 0
 
+def cancel_all_open_orders(symbol):
+    """
+    Cancel all open orders for a given symbol.
+    
+    :param symbol: Stock symbol (e.g., "QQQ")
+    :return: None
+    """
+    outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[symbol])
+    for order in outstanding_orders:
+        log_output(f"Cancelling outstanding {order.side} order found for {symbol}:")
+        ALPACA_API.cancel_order(order.id)
+
+def wait_for_order_fill(symbol, timeout=None):
+    """
+    Wait until the most recent order is filled.
+
+    :param timeout: Optional timeout in seconds, if None waits indefinitely. Will wait minimum 0.25 seconds.
+    :return: True if all orders are filled, False if timeout occurs.
+    """
+    start_time = time.time()
+    log_output(f"Waiting for order to fill for {symbol}...")
+    while True:
+        outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[symbol])
+        if not outstanding_orders:
+            log_output(f"All orders filled for {symbol}.")
+            return True
+        if timeout is not None and time.time() - start_time > timeout:
+            log_output(f"Timeout waiting for order to fill for {symbol}.")
+            return False
+        time.sleep(0.25)
+
+def get_current_filled_price(symbol, order_fill_timeout=10) -> float:
+    """
+    Get the filled price for the current position of a symbol. If no position
+    is held but there is an open order, wait up to order_fill_timeout seconds for the order to be filled
+    and return the filled price.
+
+    :param symbol: Stock symbol (e.g., "QQQ")
+    :param order_fill_timeout: Timeout in seconds to wait for any open order to fill. None means wait indefinitely.
+    :return: Filled price of the current position or open order. If no position, returns None.
+    """
+    all_orders_filled = wait_for_order_fill(symbol, timeout=order_fill_timeout)
+    if not all_orders_filled:
+        cancel_all_open_orders(symbol)
+
+    positions = ALPACA_API.list_positions()
+    for position in positions:
+        if position.symbol == symbol:
+            return float(position.avg_entry_price)
+
+    return None
+
 def get_latest_bars(symbol, minutes) -> list:
     """Get the latest bars for a symbol from the last minutes specified."""
     now = datetime.now(EASTERN_TZ)
@@ -137,6 +188,7 @@ def get_latest_bars(symbol, minutes) -> list:
 def get_minutes_since(utc_datetime: datetime) -> int:
     """
     Get the number of minutes since a given UTC datetime.
+
     :param utc_datetime: A datetime object in UTC.
     :return: Number of minutes since the given datetime.
     """
@@ -147,6 +199,7 @@ def get_minutes_since(utc_datetime: datetime) -> int:
 def get_seconds_since(utc_datetime: datetime) -> int:
     """
     Get the number of seconds since a given UTC datetime.
+
     :param utc_datetime: A datetime object in UTC.
     :return: Number of seconds since the given datetime.
     """
@@ -174,6 +227,7 @@ def get_minutes_until_market_close(clock=None) -> int:
 def get_market_open_time(day_str=None) -> datetime:
     """
     Get the market open time in ET for a given day.
+
     :param day_str: YYYY-MM-DD format string or None for today.
     :return: Market open time as a datetime object in Eastern Time.
     """
@@ -193,7 +247,8 @@ def get_minutes_from_market_open(day_str=None):
     """
     Get the number of minutes since the market opened on a given day. If market has not opened yet,
     return value will be negative.
-    day_str: YYYY-MM-DD format string or None for today.
+
+    :param day_str: YYYY-MM-DD format string or None for today.
     """
     market_open_datetime = get_market_open_time(day_str)
 
@@ -212,6 +267,7 @@ def wait_for_market_open():
 def get_orders_for_day(symbol, day=None):
     """
     Get all orders for a symbol on a given day.
+
     :param symbol: Stock symbol (e.g., "QQQ")
     :param day: datetime.date object (defaults to today) in ET
     :return: List of dicts with filled price (if applicable) and time
@@ -265,6 +321,7 @@ def best_fit_slope(y_values):
 def percent_difference(value1, value2):
     """
     Calculate the percentage difference between two values.
+
     :param value1: First value
     :param value2: Second value
     :return: Percentage difference
@@ -287,7 +344,6 @@ class StockBot:
         self.holding_short = False
 
         self.last_trade_interval = None  # Last time trades were processed
-
 
         self.initialize_ema_variables()
         self.last_ema_minute = None # a datetime when the last EMA was calculated
@@ -420,14 +476,7 @@ class StockBot:
         Perform a trade action (buy/sell).
         :param action: 'buy' or 'sell'
         """
-        # Check if there is a current outstanding order
-        outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
-        for order in outstanding_orders:
-            log_output(f"Requested to perform a {action}, cancelling outstanding {order.side} order found for {self.symbol}:")
-            try:
-                ALPACA_API.cancel_order(order.id)
-            except Exception as e:
-                log_output(f"Error cancelling order: {e}")
+        cancel_all_open_orders(self.symbol)
 
         if action == 'buy':
             self.buy(type=type)
@@ -452,25 +501,12 @@ class StockBot:
             log_output(log_str, file=PLOT_FILE)
 
 
-    def wait_for_order_fill(self, order_side):
-        """
-        Wait until the order is filled.
-        :param order_side: 'buy' or 'sell'
-        """
-        while True:
-            outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[self.symbol])
-            if not any(order.side == order_side for order in outstanding_orders):
-                break
-            time.sleep(0.25)
-        log_output(f"{order_side.capitalize()} order filled for {self.symbol}.")
-
-
     def buy_max_shares(self):
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held < 0:
             self.perform_trade('buy', type='market')
-            self.wait_for_order_fill('buy')
+            wait_for_order_fill(self.symbol)
 
         self.perform_trade('buy', type='limit')
             
@@ -483,7 +519,7 @@ class StockBot:
 
         if num_shares_held > 0:
             self.perform_trade('sell', type='market')
-            self.wait_for_order_fill('sell')
+            wait_for_order_fill(self.symbol)
             self.perform_trade('sell', type='limit')
         elif num_shares_held == 0:
             self.perform_trade('sell', type='limit')
@@ -645,12 +681,13 @@ class StockBot:
     def enter_long_position(self):
         log_output(f"Entering long position for {self.symbol}.")
         self.buy_max_shares()
+        # TODO - here set stop loss price 50 cents below filled price
 
 
     def enter_short_position(self):
         log_output(f"Entering short position for {self.symbol}.")
         self.sell_max_shares()
-
+        # TODO - here set stop loss price 50 cents above filled price
 
     def allowed_to_enter_trade(self):
         if get_minutes_until_market_close() <= MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES:
@@ -684,6 +721,9 @@ class StockBot:
                     self.holding_short = True
                     self.holding_long = False
                 self.position_initialized = True
+
+            # TODO check if stop loss price is hit and reset shares to zero if so
+            # Will need to check what position we're in first
 
             if self.check_enter_long_condition():
                 if self.allowed_to_enter_trade():
