@@ -31,7 +31,7 @@ BASE_URL = os.getenv("APCA_API_BASE_URL")
 ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 
 # EMA constants
-PERIODS = [50]  # EMA periods to calculate
+PERIODS = [50, 20]  # EMA periods to calculate
 PERIOD_FOR_CROSSING = 50
 
 TRADE_INTERVAL_SECONDS = 30 # Interval in seconds to process trades
