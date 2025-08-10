@@ -43,6 +43,8 @@ NUM_CLOSING_PRICES = PERIOD_FOR_CROSSING - 1
 MINUTES_UNTIL_TRADING_BEGINS = 5
 MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
+
+STOP_LOSS_ENABLED = True  # Enable stop loss functionality
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
 TRADE_STOP_LOSS_PERCENTAGE = 0.2 # Stop loss percentage for trades
 
@@ -810,7 +812,8 @@ class StockBot:
 
 
     def process_trades(self):
-        self.check_day_stop_loss()
+        if STOP_LOSS_ENABLED:
+            self.check_day_stop_loss()
 
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
@@ -828,7 +831,8 @@ class StockBot:
                     self.holding_long = False
                 self.position_initialized = True
 
-            self.check_trade_stop_loss()
+            if STOP_LOSS_ENABLED:
+                self.check_trade_stop_loss()
 
             if self.check_enter_long_condition():
                 if self.allowed_to_enter_trade():
