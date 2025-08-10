@@ -21,6 +21,8 @@ from math import ceil, floor
 from dotenv import load_dotenv
 from alpaca_trade_api.rest import REST, TimeFrame, APIError
 
+from stock_exceptions import StopForDay, StopEntirely
+
 # Load environment variables
 load_dotenv(override=True)
 API_KEY = os.getenv("APCA_API_KEY_ID")
@@ -33,13 +35,16 @@ ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
 # EMA constants
 PERIODS = [50, 20]  # EMA periods to calculate
 PERIOD_FOR_CROSSING = 50
+assert PERIOD_FOR_CROSSING in PERIODS, f"PERIOD_FOR_CROSSING must be one of {PERIODS}"
 
-TRADE_INTERVAL_SECONDS = 30 # Interval in seconds to process trades
-NUM_CLOSING_PRICES = max(PERIODS) - 1
+TICK_INTERVAL_SECONDS = 5 # Interval in seconds to process trades
+NUM_CLOSING_PRICES = PERIOD_FOR_CROSSING - 1
 
 MINUTES_UNTIL_TRADING_BEGINS = 5
 MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
+DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
+TRADE_STOP_LOSS_PERCENTAGE = 0.2 # Stop loss percentage for trades
 
 SYMBOL = "QQQ"
 
@@ -61,7 +66,7 @@ def calculate_ema(current_price, prev_ema, smoothing_factor):
 
 def build_plot_header():
     """Build the header for the plot file."""
-    header = "Time, Stock"
+    header = "Time, Stock, Daily Change (%)"
     for period in PERIODS:
         header += f", {period} EMA"
     return header
@@ -75,10 +80,14 @@ def build_header(file) -> str:
         return build_plot_header()
     elif file == TRADES_FILE:
         return build_trades_header()
+    else:
+        return None
 
 def log_headers():
     for file in OUTPUT_FILES:
-        log_output(build_header(file), file=file, log_time=False)
+        header = build_header(file)
+        if header and not os.path.exists(file):
+            log_output(header, file=file, log_time=False)
 
 def log_output(message, file=LOG_FILE, log_time=True):
     """Log output to a file."""
@@ -167,15 +176,28 @@ def get_current_filled_price(symbol, order_fill_timeout=10) -> float:
     return None
 
 def get_latest_bars(symbol, minutes) -> list:
-    """Get the latest bars for a symbol from the last minutes specified."""
+    """
+    Get the latest bars for a symbol from the last minutes specified. It will not use after hours data.    
+    """
     now = datetime.now(EASTERN_TZ)
     start = now - timedelta(minutes=minutes)
-
-    # Ensure start is after the market open time
-    market_open_time = get_market_open_time()
-    if start < market_open_time:
-        start = market_open_time
     end = now
+
+    market_open_time = get_market_open_time()
+    market_close_time = get_market_close_time()
+
+    if market_open_time is None or market_close_time is None:
+        return []
+
+    # Ensure start/end is within market hours
+    if start > market_close_time:
+        log_output(f"Start time {start} is after market close time {market_close_time}. No bars fetched for {symbol}.")
+        return []
+    elif start < market_open_time:
+        start = market_open_time
+
+    if end > market_close_time:
+        end = market_close_time
 
     if end >= start:
         bars = ALPACA_API.get_bars(symbol, TimeFrame.Minute, start=start.isoformat(), end=end.isoformat(), feed='iex')
@@ -207,22 +229,42 @@ def get_seconds_since(utc_datetime: datetime) -> int:
     time_difference = now - utc_datetime
     return time_difference.total_seconds()
 
-def get_minutes_until_market_open() -> int:
-    """Get the time until the market opens."""
-    clock = ALPACA_API.get_clock()
+def get_minutes_until_market_open(clock=None) -> int:
+    """Get the minutes until the market opens."""
+    if clock is None:
+        clock = ALPACA_API.get_clock()
     next_opening_time = clock.next_open.astimezone(pytz.UTC)
     now = datetime.now(pytz.UTC)
     time_until_open = (next_opening_time - now).total_seconds() / 60
     return ceil(time_until_open)
 
 def get_minutes_until_market_close(clock=None) -> int:
-    """Get the time until the market closes."""
+    """Get the minutes until the market closes."""
     if clock is None:
         clock = ALPACA_API.get_clock()
     next_closing_time = clock.next_close.astimezone(pytz.UTC)
     now = datetime.now(pytz.UTC)
     time_until_close = (next_closing_time - now).total_seconds() / 60
     return ceil(time_until_close)
+
+def get_market_close_time(day_str=None) -> datetime:
+    """
+    Get the market close time in ET for a given day.
+
+    :param day_str: YYYY-MM-DD format string or None for today.
+    :return: Market close time as a datetime object in Eastern Time.
+    """
+    if day_str is None:
+        day_str = datetime.now(pytz.UTC).astimezone(EASTERN_TZ).strftime('%Y-%m-%d')
+
+    # Get today's calendar entry
+    calendar = ALPACA_API.get_calendar(start=day_str, end=day_str)
+    if not calendar:
+        return None
+    
+    market_close = calendar[0].close  # e.g., '16:00'
+    market_close_datetime = datetime.strptime(f"{day_str} {market_close}", '%Y-%m-%d %H:%M:%S')
+    return market_close_datetime.replace(tzinfo=EASTERN_TZ)  # Make it timezone-aware
 
 def get_market_open_time(day_str=None) -> datetime:
     """
@@ -237,7 +279,7 @@ def get_market_open_time(day_str=None) -> datetime:
     # Get today's calendar entry
     calendar = ALPACA_API.get_calendar(start=day_str, end=day_str)
     if not calendar:
-        raise RuntimeError(f"No market calendar data for {day_str}.")
+        return None
     
     market_open = calendar[0].open  # e.g., '09:30'
     market_open_datetime = datetime.strptime(f"{day_str} {market_open}", '%Y-%m-%d %H:%M:%S')
@@ -259,10 +301,40 @@ def get_minutes_from_market_open(day_str=None):
 
 def wait_for_market_open():
     """Wait for the market to open."""
-    time_until_open = get_minutes_until_market_open()
-    log_output(f"Market is closed. Waiting for market to open in {time_until_open} minutes.")
-    while not ALPACA_API.get_clock().is_open:
+    clock = ALPACA_API.get_clock()
+    if clock.is_open:
+        return
+
+    minutes_until_open = get_minutes_until_market_open()
+    seconds_to_sleep = max(0, minutes_until_open * 60 - 120)  # Wake up 2 minutes before market opens
+    log_output(f"Waiting for market to open in {minutes_until_open} minutes. Sleeping for {seconds_to_sleep} seconds.")
+    time.sleep(seconds_to_sleep)
+
+    log_output("Woke up, now waiting for market to open...")
+    while True:
+        clock = ALPACA_API.get_clock()
+        if clock.is_open:
+            log_output("Market is now open.")
+            return
         time.sleep(1)
+
+def wait_for_market_close():
+    """Wait for the market to close."""
+    clock = ALPACA_API.get_clock()
+    if not clock.is_open:
+        return
+
+    minutes_until_close = get_minutes_until_market_close()
+    seconds_to_sleep = max(0, minutes_until_close * 60 - 120)  # Wake up 2 minutes before market closes
+    log_output(f"Waiting for market to close in {minutes_until_close} minutes. Sleeping for {seconds_to_sleep} seconds.")
+    time.sleep(seconds_to_sleep)
+
+    log_output("Woke up, now waiting for market to close...")
+    while True:
+        clock = ALPACA_API.get_clock()
+        if not clock.is_open:
+            log_output("Market is now closed.")
+            return
 
 def get_orders_for_day(symbol, day=None):
     """
@@ -330,6 +402,15 @@ def percent_difference(value1, value2):
         raise ValueError("Cannot calculate percentage difference with a denominator of zero.")
     return ((value1 - value2) / value2) * 100
 
+def get_account_daily_percent_gain_loss():
+    """
+    Get the daily percent gain/loss for the account.
+
+    :return: Daily percent gain/loss as a float.
+    """
+    account = ALPACA_API.get_account()
+    return percent_difference(float(account.equity), float(account.last_equity))
+
 class StockBot:
     def __init__(self, symbol, log=False):
         self.symbol = symbol
@@ -337,27 +418,29 @@ class StockBot:
 
         self.last_minute_closed = None
         self.current_price = None
+        self.daily_change = 0.0
+        self.max_daily_change = 0.0  # Track the maximum daily change seen so far
+
         self.stock_closing_minute_prices = []
 
         self.position_initialized = False
         self.holding_long = False
         self.holding_short = False
+        self.five_minute_processed = False
 
-        self.last_trade_interval = None  # Last time trades were processed
-
-        self.initialize_ema_variables()
-        self.last_ema_minute = None # a datetime when the last EMA was calculated
-        self.initialize_historical_minutes_closes()
+        self.last_tick = None
+        self.declare_ema_variables()
 
 
-    def initialize_ema_variables(self):
+    def declare_ema_variables(self):
         for period in PERIODS:
             setattr(self, f'ema_{period}', None)
 
 
     def initialize_historical_minutes_closes(self):
         """
-        Initialize the historical closing prices for the last 'period' minutes.
+        Initialize the historical closing prices for the last 'period' minutes. If there are not enough historical prices,
+        it will initialize as many as possible.
         :param symbol: The stock symbol to fetch data for.
         :param period: Number of minutes to look back for historical data.
         :param output_list: List to store the historical closing prices.
@@ -486,12 +569,12 @@ class StockBot:
             raise ValueError("Invalid action. Use 'buy' or 'sell'.")
 
 
-    def log_price_data(self):
+    def log_plot_data(self):
         """
         Log the current price and EMA data.
         """
         if self.log:
-            log_str = f"{self.current_price:.2f}, "
+            log_str = f"{self.current_price:.2f}, {self.daily_change:.2f}, "
             for period in PERIODS:
                 ema_value = getattr(self, f'ema_{period}', None)
                 if ema_value is None:
@@ -668,12 +751,12 @@ class StockBot:
                 shutil.move(file, os.path.join(output_folder_path, file))
 
 
-    def wait_for_next_trade_interval(self):
+    def wait_for_next_tick(self):
         """
-        Wait until the next trade interval. Each second checks if a new closing price is available.
+        Wait until the next tick interval. Each second checks if a new closing price is available.
         """
-        next_trade_time = self.last_trade_interval + timedelta(seconds=TRADE_INTERVAL_SECONDS)
-        while datetime.now(pytz.UTC) < next_trade_time:
+        next_tick_time = self.last_tick + timedelta(seconds=TICK_INTERVAL_SECONDS)
+        while datetime.now(pytz.UTC) < next_tick_time:
             self.set_latest_minute_closed_price()
             time.sleep(1)
 
@@ -681,13 +764,12 @@ class StockBot:
     def enter_long_position(self):
         log_output(f"Entering long position for {self.symbol}.")
         self.buy_max_shares()
-        # TODO - here set stop loss price 50 cents below filled price
 
 
     def enter_short_position(self):
         log_output(f"Entering short position for {self.symbol}.")
         self.sell_max_shares()
-        # TODO - here set stop loss price 50 cents above filled price
+
 
     def allowed_to_enter_trade(self):
         if get_minutes_until_market_close() <= MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES:
@@ -698,16 +780,40 @@ class StockBot:
     def close_day(self):
         self.current_price = None
         self.position_initialized = False
+        self.five_minute_processed = False
         self.log_trades()
         self.archive_logs()
         log_headers()
 
 
-    def update(self):
+    def check_trade_stop_loss(self):
+        """
+        Check if the trade stop loss condition is met.
+        If so, reset shares to zero and log the stop loss.
+        """
+        stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
+        if self.daily_change < stop_loss_threshold:
+            self.reset_to_zero_shares()
+            # reset the max daily change to the current daily change
+            self.max_daily_change = self.daily_change
+
+
+    def check_day_stop_loss(self):
+        """
+        Check if the daily stop loss limit has been reached.
+        If so, raise StopForDay exception to stop trading for the day.
+        """
+        if self.daily_change <= DAILY_STOP_LOSS_PERCENTAGE:
+            log_output(f"Daily loss limit of {DAILY_STOP_LOSS_PERCENTAGE}% reached with a loss of {self.daily_change:.2f}%, stopping trading for the day.")
+            self.reset_to_zero_shares()
+            raise StopForDay("Daily stop loss limit reached.")
+
+
+    def process_trades(self):
+        self.check_day_stop_loss()
+
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
-
-        self.log_price_data()
 
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             # Initial condition so we don't trade on the first tick
@@ -722,8 +828,7 @@ class StockBot:
                     self.holding_long = False
                 self.position_initialized = True
 
-            # TODO check if stop loss price is hit and reset shares to zero if so
-            # Will need to check what position we're in first
+            self.check_trade_stop_loss()
 
             if self.check_enter_long_condition():
                 if self.allowed_to_enter_trade():
@@ -738,66 +843,99 @@ class StockBot:
                     self.reset_to_zero_shares()
 
 
-    def begin(self):
+    def set_tick_data(self):
+        self.last_tick = datetime.now(pytz.UTC)
+        self.daily_change = get_account_daily_percent_gain_loss()
+        if self.daily_change > self.max_daily_change:
+            self.max_daily_change = self.daily_change
+
+        self.set_latest_minute_closed_price()
+        self.set_current_price()
+        self.set_all_emas()
+        self.log_plot_data()
+
+
+    def run_bot(self):
         """
         Begin the trading bot.
         """
-        five_minute_processed = False
-        minutes_until_close = get_minutes_until_market_close()
-        log_output(f"Beginning bot, minutes until market close: {minutes_until_close}")
         while True:
+            clock = ALPACA_API.get_clock()
+            if clock.is_open:
+                self.set_tick_data()
+                minutes_until_close = get_minutes_until_market_close(clock=clock)
+
+                if minutes_until_close <= 5:
+                    if not self.five_minute_processed:
+                        self.do_five_minute_from_close_processing()
+                        self.five_minute_processed = True
+                else:
+                    self.process_trades()
+
+                self.wait_for_next_tick()
+            else:
+                raise StopForDay("Market is closed, stopping for the day.")
+            
+
+class BotLauncher:
+    def __init__(self, symbol):
+        self.bot = StockBot(symbol, log=True)
+        self.max_initialize_retries = 10
+
+
+    def initialize_bot(self):
+        """Performs whatever initialization is needed for the bot. If market is closed, waits for it to open."""
+        log_headers()
+        for attempt in range(self.max_initialize_retries):
+            log_output(f"Initializing bot, attempt {attempt + 1} of {self.max_initialize_retries}.")
             try:
                 clock = ALPACA_API.get_clock()
                 if clock.is_open:
-                    self.last_trade_interval = datetime.now(pytz.UTC)
-                    minutes_until_close = get_minutes_until_market_close(clock=clock)
-                    self.set_latest_minute_closed_price()
-                    self.set_current_price()
-                    self.set_all_emas()
-
-                    if minutes_until_close <= 5:
-                        if not five_minute_processed:
-                            self.do_five_minute_from_close_processing()
-                            five_minute_processed = True
-                    else:
-                        self.update()
-
-                    self.wait_for_next_trade_interval()
+                        self.bot.initialize_historical_minutes_closes()
                 else:
-                    self.close_day()
-                    five_minute_processed = False
                     wait_for_market_open()
             except APIError as e:
-                # Seems to be a bug in Alpaca API
+                log_output(f"API error while starting bot: {e}, retrying in 1 second...")
+                time.sleep(1)
+
+
+    def end_bot_for_day(self):
+        num_retries = 10
+        for _ in range(num_retries):
+            try:
+                self.bot.close_day()
+                wait_for_market_close()
+                wait_for_market_open()
+            except APIError as e:
+                log_output(f"API error while ending bot for day: {e}")
+                time.sleep(1)
+
+
+    def launch(self):
+        self.initialize_bot()
+        while True:
+            try:
+                self.bot.run_bot()
+            except APIError as e:
                 if "Internal Server Error" in str(e):
+                    # Seems to be a bug in Alpaca API
                     log_output("Alpaca API returned an internal server error. Retrying in 1 second...")
                     time.sleep(1)
                 else:
                     log_output(f"API error: {e}")
-                    time.sleep(1)
-
-            except RuntimeError as e:
-                log_output(f"Runtime error: {e}")
-                time.sleep(1)
-
-            except Exception as e:
-                log_output(f"An unexpected error occurred: {e}")
-                time.sleep(1)
+                    break
+            except StopForDay:
+                self.end_bot_for_day()
+            except StopEntirely:
+                log_output("Bot stopped entirely.")
+                self.bot.close_day()
+                break
 
 
 def main():
-    while True:
-        try:
-            if ALPACA_API.get_clock().is_open:
-                bot = StockBot(SYMBOL, log=True) 
-                bot.begin()
-                break
-            else:
-                wait_for_market_open()
-                log_headers()
-        except APIError as e:
-            log_output(f"API error while starting bot: {e}, retrying in 1 second...")
-            time.sleep(1)
+    launcher = BotLauncher(SYMBOL)
+    launcher.launch()
+    log_output("Program finished running.")
 
 
 if __name__ == "__main__":
