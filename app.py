@@ -14,7 +14,7 @@ Steps for running on server:
     nohup python app.py &
 """
 
-import os, shutil, time, pytz
+import os, shutil, time, pytz, requests
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from math import ceil, floor
@@ -135,7 +135,13 @@ def cancel_all_open_orders(symbol):
     outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[symbol])
     for order in outstanding_orders:
         log_output(f"Cancelling outstanding {order.side} order found for {symbol}:")
-        ALPACA_API.cancel_order(order.id)
+        try:
+            ALPACA_API.cancel_order(order.id)
+        except APIError as e:
+            if "order is already" in str(e):
+                log_output(f"Order {order.id} is already filled.")
+            else:
+                raise APIError(e)
 
 def wait_for_order_fill(symbol, timeout=None):
     """
@@ -795,6 +801,7 @@ class StockBot:
         """
         stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
         if self.daily_change < stop_loss_threshold:
+            log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
             self.reset_to_zero_shares()
             # reset the max daily change to the current daily change
             self.max_daily_change = self.daily_change
@@ -928,6 +935,9 @@ class BotLauncher:
                 else:
                     log_output(f"API error: {e}")
                     break
+            except requests.exceptions.ConnectionError as e:
+                log_output(f"Connection error: {e}. Retrying in 1 second...")
+                time.sleep(1)
             except StopForDay:
                 self.end_bot_for_day()
             except StopEntirely:
