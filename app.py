@@ -710,7 +710,7 @@ class StockBot:
                 self.add_historical_price(estimated_price, missing_time)
         
 
-    def reset_to_zero_shares(self):
+    def reset_to_zero_shares(self, reset_holding_flags=True):
         log_output(f"Resetting shares held for {self.symbol} to zero.")
         num_shares = get_shares_held(self.symbol)
         if num_shares > 0:
@@ -722,8 +722,9 @@ class StockBot:
         else:
             log_output(f"No shares held for {self.symbol}, nothing to reset.")
 
-        self.holding_long = False
-        self.holding_short = False
+        if reset_holding_flags:
+            self.holding_long = False
+            self.holding_short = False
 
 
     def do_five_minute_from_close_processing(self):
@@ -802,7 +803,7 @@ class StockBot:
         stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
         if self.daily_change < stop_loss_threshold:
             log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
-            self.reset_to_zero_shares()
+            self.reset_to_zero_shares(reset_holding_flags=False)
             # reset the max daily change to the current daily change
             self.max_daily_change = self.daily_change
 
@@ -903,6 +904,7 @@ class BotLauncher:
                 clock = ALPACA_API.get_clock()
                 if clock.is_open:
                         self.bot.initialize_historical_minutes_closes()
+                        break
                 else:
                     wait_for_market_open()
             except APIError as e:
