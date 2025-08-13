@@ -344,6 +344,7 @@ def wait_for_market_close():
         if not clock.is_open:
             log_output("Market is now closed.")
             return
+        time.sleep(1)
 
 def get_orders_for_day(symbol, day=None):
     """
