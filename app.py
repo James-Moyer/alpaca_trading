@@ -142,23 +142,24 @@ def cancel_all_open_orders(symbol):
                 log_output(f"Order {order.id} is already filled.")
             else:
                 raise APIError(e)
+    wait_for_orders_to_close(symbol)
 
-def wait_for_order_fill(symbol, timeout=None):
+def wait_for_orders_to_close(symbol, timeout=None):
     """
-    Wait until the most recent order is filled.
+    Wait until the most recent order is filled (or cancelled).
 
     :param timeout: Optional timeout in seconds, if None waits indefinitely. Will wait minimum 0.25 seconds.
-    :return: True if all orders are filled, False if timeout occurs.
+    :return: True if no orders are open, False if timeout occurs.
     """
     start_time = time.time()
-    log_output(f"Waiting for order to fill for {symbol}...")
+    log_output(f"Waiting for order to close for {symbol}...")
     while True:
         outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[symbol])
         if not outstanding_orders:
-            log_output(f"All orders filled for {symbol}.")
+            log_output(f"All orders closed for {symbol}.")
             return True
         if timeout is not None and time.time() - start_time > timeout:
-            log_output(f"Timeout waiting for order to fill for {symbol}.")
+            log_output(f"Timeout waiting for order to close for {symbol}.")
             return False
         time.sleep(0.25)
 
@@ -172,7 +173,7 @@ def get_current_filled_price(symbol, order_fill_timeout=10) -> float:
     :param order_fill_timeout: Timeout in seconds to wait for any open order to fill. None means wait indefinitely.
     :return: Filled price of the current position or open order. If no position, returns None.
     """
-    all_orders_filled = wait_for_order_fill(symbol, timeout=order_fill_timeout)
+    all_orders_filled = wait_for_orders_to_close(symbol, timeout=order_fill_timeout)
     if not all_orders_filled:
         cancel_all_open_orders(symbol)
 
@@ -597,7 +598,7 @@ class StockBot:
 
         if num_shares_held < 0:
             self.perform_trade('buy', type='market')
-            wait_for_order_fill(self.symbol)
+            wait_for_orders_to_close(self.symbol)
 
         self.perform_trade('buy', type='limit')
             
@@ -610,7 +611,7 @@ class StockBot:
 
         if num_shares_held > 0:
             self.perform_trade('sell', type='market')
-            wait_for_order_fill(self.symbol)
+            wait_for_orders_to_close(self.symbol)
             self.perform_trade('sell', type='limit')
         elif num_shares_held == 0:
             self.perform_trade('sell', type='limit')
@@ -919,6 +920,8 @@ class BotLauncher:
                 self.bot.close_day()
                 wait_for_market_close()
                 wait_for_market_open()
+                # Only retry if we encounter an API error
+                break
             except APIError as e:
                 log_output(f"API error while ending bot for day: {e}")
                 time.sleep(1)
