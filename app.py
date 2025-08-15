@@ -928,6 +928,8 @@ class BotLauncher:
                         break
                 else:
                     wait_for_market_open()
+                    self.bot.initialize_historical_minutes_closes()
+                    break
             except APIError as e:
                 log_output(f"API error while starting bot: {e}, retrying in 1 second...")
                 time.sleep(1)
