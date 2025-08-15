@@ -101,19 +101,19 @@ def log_output(message, file=LOG_FILE, log_time=True):
         else:
             f.write(f"{message}\n")
 
-def get_max_quantity_long(symbol) -> int:
-    """Get the maximum quantity of shares that can be bought."""
+def get_max_quantity_long(symbol, price=None) -> int:
+    """Get the maximum quantity of shares that can be bought. If price is provided, use that price to calculate. Otherwise, use the current ask price."""
     account = ALPACA_API.get_account()
     buying_power = float(account.buying_power)
-    current_price = ALPACA_API.get_latest_quote(symbol).ask_price
+    current_price = price if price is not None else ALPACA_API.get_latest_quote(symbol).ask_price
     max_quantity = int(buying_power / current_price)
     return max_quantity
 
-def get_max_quantity_short(symbol) -> int:
+def get_max_quantity_short(symbol, price=None) -> int:
     """Get the maximum quantity of shares that can be shorted."""
     account = ALPACA_API.get_account()
     cash = float(account.cash)
-    current_price = ALPACA_API.get_latest_quote(symbol).ask_price
+    current_price = price if price is not None else ALPACA_API.get_latest_quote(symbol).ask_price
     max_quantity = int(cash / current_price)
     return max_quantity
 
@@ -495,15 +495,14 @@ class StockBot:
         :param type: 'limit' or 'market'
         """
         shares_held = get_shares_held(self.symbol)
-        if shares_held >= 0:
-            shares_to_buy = get_max_quantity_long(self.symbol)
-        else:
-            log_output(f"About to close short position.")
-            shares_to_buy = abs(shares_held)
+        if type == 'limit':
+            price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            if shares_held < 0:
+                shares_to_buy = abs(shares_held)
+            else:
+                shares_to_buy = get_max_quantity_long(self.symbol, price=price_to_buy)
 
-        if shares_to_buy > 0:
-            if type == 'limit':
-                price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            if shares_to_buy > 0:
                 log_output(f"Attempting to buy {shares_to_buy} of {self.symbol} at ${price_to_buy}")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
@@ -513,7 +512,16 @@ class StockBot:
                     limit_price=price_to_buy,
                     time_in_force='day'
                 )
-            elif type == 'market':
+            else:
+                log_output(f"No shares to buy for {self.symbol} at limit price ${price_to_buy}.")
+
+        elif type == 'market':
+            if shares_held < 0:
+                shares_to_buy = abs(shares_held)
+            else:
+                shares_to_buy = get_max_quantity_long(self.symbol)
+
+            if shares_to_buy > 0:
                 log_output(f"Attempting to buy {shares_to_buy} of {self.symbol} at market price")
                 ALPACA_API.submit_order(
                     symbol=self.symbol,
@@ -523,43 +531,54 @@ class StockBot:
                     time_in_force='day'
                 )
             else:
-                raise ValueError("Invalid order type. Use 'limit' or 'market'.")
+                log_output(f"No shares to buy for {self.symbol} at market price.")
         else:
-            log_output(f"Ignoring buy request for {self.symbol} as no shares to buy.")
+            raise ValueError("Invalid order type. Use 'limit' or 'market'.")
 
 
     def sell(self, type='limit'):
         num_shares_held = get_shares_held(self.symbol)
 
-        if num_shares_held > 0:
-            num_shares_to_sell = num_shares_held
-        elif num_shares_held == 0:
-            log_output(f"About to short sell.")
-            num_shares_to_sell = get_max_quantity_short(self.symbol)
-        else:
+        if num_shares_held < 0:
             log_output(f"Cannot sell {self.symbol} as it is currently shorted with {num_shares_held} shares held.")
             return
         
         if type == 'limit':
             price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
-            log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at ${price_to_sell}")
-            ALPACA_API.submit_order(
-                symbol=self.symbol,
-                qty=num_shares_to_sell,
-                side='sell',
-                type='limit',
-                limit_price=price_to_sell,
-                time_in_force='gtc'
-            )
+            if num_shares_held > 0:
+                num_shares_to_sell = num_shares_held
+            elif num_shares_held == 0:
+                num_shares_to_sell = get_max_quantity_short(self.symbol, price=price_to_sell)
+            
+            if num_shares_to_sell > 0:
+                log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at ${price_to_sell}")
+                ALPACA_API.submit_order(
+                    symbol=self.symbol,
+                    qty=num_shares_to_sell,
+                    side='sell',
+                    type='limit',
+                    limit_price=price_to_sell,
+                    time_in_force='gtc'
+                )
+            else:
+                log_output(f"No shares to sell for {self.symbol} at limit price ${price_to_sell}.")
         elif type == 'market':
-            log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at market price")
-            ALPACA_API.submit_order(
-                symbol=self.symbol,
-                qty=num_shares_to_sell,
-                side='sell',
-                type='market',
-                time_in_force='gtc'
-            )
+            if num_shares_held > 0:
+                num_shares_to_sell = num_shares_held
+            elif num_shares_held == 0:
+                num_shares_to_sell = get_max_quantity_short(self.symbol)
+
+            if num_shares_to_sell > 0:
+                log_output(f"Attempting to sell {num_shares_to_sell} of {self.symbol} at market price")
+                ALPACA_API.submit_order(
+                    symbol=self.symbol,
+                    qty=num_shares_to_sell,
+                    side='sell',
+                    type='market',
+                    time_in_force='gtc'
+                )
+            else:
+                log_output(f"No shares to sell for {self.symbol} at market price.")
         else:
             raise ValueError("Invalid order type. Use 'limit' or 'market'.")
 
