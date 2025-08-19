@@ -965,6 +965,9 @@ class BotLauncher:
             except requests.exceptions.ConnectionError as e:
                 log_output(f"Connection error: {e}. Retrying in 1 second...")
                 time.sleep(1)
+            except requests.exceptions.HTTPError as e:
+                log_output(f"HTTP error: {e}. Retrying in 1 second...")
+                time.sleep(1)
             except StopForDay:
                 self.end_bot_for_day()
             except StopEntirely:
