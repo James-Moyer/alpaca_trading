@@ -46,7 +46,7 @@ OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 STOP_LOSS_ENABLED = True  # Enable stop loss functionality
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
-TRADE_STOP_LOSS_PERCENTAGE = 0.2 # Stop loss percentage for trades
+TRADE_STOP_LOSS_PERCENTAGE = 0.3 # Stop loss percentage for trades
 
 SYMBOL = "QQQ"
 
