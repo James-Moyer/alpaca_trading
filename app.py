@@ -46,7 +46,7 @@ OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 STOP_LOSS_ENABLED = True  # Enable stop loss functionality
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
-TRADE_STOP_LOSS_PERCENTAGE = 0.3 # Stop loss percentage for trades
+TRADE_STOP_LOSS_PERCENTAGE = 0.05 # Stop loss percentage for trades
 
 SYMBOL = "QQQ"
 
@@ -659,6 +659,15 @@ class StockBot:
             return True
         return False
 
+    def check_enter_short_condition_flipped(self):
+        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
+            return True
+        return False
+
+    def check_enter_long_condition_flipped(self):
+        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
+            return True
+        return False
 
     def set_latest_minute_closed_price(self):
         """
@@ -850,30 +859,55 @@ class StockBot:
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             # Initial condition so we don't trade on the first tick
             if not self.position_initialized:
-                if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
-                    log_output(f"Initial condition met for {self.symbol}, entering long position.")
-                    self.holding_long = True
-                    self.holding_short = False
-                elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
-                    log_output(f"Initial condition met for {self.symbol}, entering short position.")
-                    self.holding_short = True
-                    self.holding_long = False
+                # Temporary flipped logic
+                if STOP_LOSS_ENABLED:
+                    if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+                        log_output(f"Initial condition met for {self.symbol}, entering long position.")
+                        self.holding_long = True
+                        self.holding_short = False
+                    elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+                        log_output(f"Initial condition met for {self.symbol}, entering short position.")
+                        self.holding_short = True
+                        self.holding_long = False
+                else:
+                    if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+                        log_output(f"Initial condition met for {self.symbol}, entering long position.")
+                        self.holding_long = True
+                        self.holding_short = False
+                    elif getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+                        log_output(f"Initial condition met for {self.symbol}, entering short position.")
+                        self.holding_short = True
+                        self.holding_long = False
                 self.position_initialized = True
 
             if STOP_LOSS_ENABLED:
                 self.check_trade_stop_loss()
 
-            if self.check_enter_long_condition():
-                if self.allowed_to_enter_trade():
-                    self.enter_long_position()
-                else:
-                    self.reset_to_zero_shares()
+            # Temporary code to flip logic with stop loss
+            if STOP_LOSS_ENABLED:
+                if self.check_enter_long_condition_flipped():
+                    if self.allowed_to_enter_trade():
+                        self.enter_long_position()
+                    else:
+                        self.reset_to_zero_shares()
 
-            elif self.check_enter_short_condition():
-                if self.allowed_to_enter_trade():
-                    self.enter_short_position()
-                else:
-                    self.reset_to_zero_shares()
+                elif self.check_enter_short_condition_flipped():
+                    if self.allowed_to_enter_trade():
+                        self.enter_short_position()
+                    else:
+                        self.reset_to_zero_shares()
+            else:
+                if self.check_enter_long_condition():
+                    if self.allowed_to_enter_trade():
+                        self.enter_long_position()
+                    else:
+                        self.reset_to_zero_shares()
+
+                elif self.check_enter_short_condition():
+                    if self.allowed_to_enter_trade():
+                        self.enter_short_position()
+                    else:
+                        self.reset_to_zero_shares()
 
 
     def set_tick_data(self):
