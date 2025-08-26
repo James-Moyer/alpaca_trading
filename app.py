@@ -622,7 +622,7 @@ class StockBot:
             wait_for_orders_to_close(self.symbol)
 
         if STOP_LOSS_ENABLED:
-            type = 'market'
+            type = 'limit'
         else:
             type = 'limit'
 
@@ -636,7 +636,7 @@ class StockBot:
         num_shares_held = get_shares_held(self.symbol)
 
         if STOP_LOSS_ENABLED:
-            type = 'market'
+            type = 'limit'
         else:
             type = 'limit'
 
