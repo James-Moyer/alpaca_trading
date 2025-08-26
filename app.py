@@ -430,6 +430,7 @@ class StockBot:
         self.current_price = None
         self.daily_change = 0.0
         self.max_daily_change = 0.0  # Track the maximum daily change seen so far
+        self.min_daily_change = 0.0
 
         self.stock_closing_minute_prices = []
 
@@ -831,11 +832,17 @@ class StockBot:
         If so, reset shares to zero and log the stop loss.
         """
         stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
-        if self.daily_change < stop_loss_threshold:
-            log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
+        stop_loss_threshold_flipped = self.min_daily_change + TRADE_STOP_LOSS_PERCENTAGE
+        # if self.daily_change < stop_loss_threshold:
+        #     log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
+        #     self.reset_to_zero_shares(reset_holding_flags=False)
+        #     # reset the max daily change to the current daily change
+        #     self.max_daily_change = self.daily_change
+        if self.daily_change > stop_loss_threshold_flipped:
+            log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
             self.reset_to_zero_shares(reset_holding_flags=False)
-            # reset the max daily change to the current daily change
-            self.max_daily_change = self.daily_change
+            # reset the min daily change to the current daily change
+            self.min_daily_change = self.daily_change
 
 
     def check_day_stop_loss(self):
@@ -915,6 +922,8 @@ class StockBot:
         self.daily_change = get_account_daily_percent_gain_loss()
         if self.daily_change > self.max_daily_change:
             self.max_daily_change = self.daily_change
+        if self.daily_change < self.min_daily_change:
+            self.min_daily_change = self.daily_change
 
         self.set_latest_minute_closed_price()
         self.set_current_price()
