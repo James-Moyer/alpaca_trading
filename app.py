@@ -621,7 +621,12 @@ class StockBot:
             self.perform_trade('buy', type='market')
             wait_for_orders_to_close(self.symbol)
 
-        self.perform_trade('buy', type='limit')
+        if STOP_LOSS_ENABLED:
+            type = 'market'
+        else:
+            type = 'limit'
+
+        self.perform_trade('buy', type=type)
             
         self.holding_long = True
         self.holding_short = False
@@ -630,12 +635,17 @@ class StockBot:
     def sell_max_shares(self):
         num_shares_held = get_shares_held(self.symbol)
 
+        if STOP_LOSS_ENABLED:
+            type = 'market'
+        else:
+            type = 'limit'
+
         if num_shares_held > 0:
             self.perform_trade('sell', type='market')
             wait_for_orders_to_close(self.symbol)
-            self.perform_trade('sell', type='limit')
+            self.perform_trade('sell', type=type)
         elif num_shares_held == 0:
-            self.perform_trade('sell', type='limit')
+            self.perform_trade('sell', type=type)
         else:
             log_output(f"Already in a shorted position ({num_shares_held}) for {self.symbol}.")
 
