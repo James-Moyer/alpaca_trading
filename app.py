@@ -45,6 +45,7 @@ MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 STOP_LOSS_ENABLED = True  # Enable stop loss functionality
+LOGIC_FLIPPED = False # Flip the buy/sell logic and use a stop gain
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
 TRADE_STOP_LOSS_PERCENTAGE = 0.05 # Stop loss percentage for trades
 
@@ -841,18 +842,21 @@ class StockBot:
         Check if the trade stop loss condition is met.
         If so, reset shares to zero and log the stop loss.
         """
-        stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
-        stop_loss_threshold_flipped = self.min_daily_change + TRADE_STOP_LOSS_PERCENTAGE
-        # if self.daily_change < stop_loss_threshold:
-        #     log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
-        #     self.reset_to_zero_shares(reset_holding_flags=False)
-        #     # reset the max daily change to the current daily change
-        #     self.max_daily_change = self.daily_change
-        if self.daily_change > stop_loss_threshold_flipped:
-            log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
-            self.reset_to_zero_shares(reset_holding_flags=False)
-            # reset the min daily change to the current daily change
-            self.min_daily_change = self.daily_change
+        if LOGIC_FLIPPED:
+            stop_loss_threshold_flipped = self.min_daily_change + TRADE_STOP_LOSS_PERCENTAGE
+            if self.daily_change > stop_loss_threshold_flipped:
+                log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
+                self.reset_to_zero_shares(reset_holding_flags=False)
+                # reset the min daily change to the current daily change
+                self.min_daily_change = self.daily_change
+        else:
+            stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
+            if self.daily_change < stop_loss_threshold:
+                log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
+                self.reset_to_zero_shares(reset_holding_flags=False)
+                # reset the max daily change to the current daily change
+                self.max_daily_change = self.daily_change
+            
 
 
     def check_day_stop_loss(self):
@@ -876,8 +880,7 @@ class StockBot:
         if get_minutes_from_market_open() >= MINUTES_UNTIL_TRADING_BEGINS:
             # Initial condition so we don't trade on the first tick
             if not self.position_initialized:
-                # Temporary flipped logic
-                if STOP_LOSS_ENABLED:
+                if LOGIC_FLIPPED:
                     if getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
                         log_output(f"Initial condition met for {self.symbol}, entering long position.")
                         self.holding_long = True
@@ -900,8 +903,7 @@ class StockBot:
             if STOP_LOSS_ENABLED:
                 self.check_trade_stop_loss()
 
-            # Temporary code to flip logic with stop loss
-            if STOP_LOSS_ENABLED:
+            if LOGIC_FLIPPED:
                 if self.check_enter_long_condition_flipped():
                     if self.allowed_to_enter_trade():
                         self.enter_long_position()
