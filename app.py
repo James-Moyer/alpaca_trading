@@ -842,20 +842,20 @@ class StockBot:
         Check if the trade stop loss condition is met.
         If so, reset shares to zero and log the stop loss.
         """
-        if LOGIC_FLIPPED:
-            stop_loss_threshold_flipped = self.min_daily_change + TRADE_STOP_LOSS_PERCENTAGE
-            if self.daily_change > stop_loss_threshold_flipped:
-                log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
-                self.reset_to_zero_shares(reset_holding_flags=False)
-                # reset the min daily change to the current daily change
-                self.min_daily_change = self.daily_change
-        else:
-            stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
-            if self.daily_change < stop_loss_threshold:
-                log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
-                self.reset_to_zero_shares(reset_holding_flags=False)
-                # reset the max daily change to the current daily change
-                self.max_daily_change = self.daily_change
+        # if LOGIC_FLIPPED:
+        #     stop_loss_threshold_flipped = self.min_daily_change + TRADE_STOP_LOSS_PERCENTAGE
+        #     if self.daily_change > stop_loss_threshold_flipped:
+        #         log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
+        #         self.reset_to_zero_shares(reset_holding_flags=False)
+        #         # reset the min daily change to the current daily change
+        #         self.min_daily_change = self.daily_change
+        # else:
+        stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
+        if self.daily_change < stop_loss_threshold:
+            log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
+            self.reset_to_zero_shares(reset_holding_flags=False)
+            # reset the max daily change to the current daily change
+            self.max_daily_change = self.daily_change
             
 
 
