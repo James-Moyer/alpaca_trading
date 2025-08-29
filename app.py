@@ -512,7 +512,7 @@ class StockBot:
                     side='buy',
                     type='limit',
                     limit_price=price_to_buy,
-                    time_in_force='day'
+                    time_in_force='ioc'
                 )
             else:
                 log_output(f"No shares to buy for {self.symbol} at limit price ${price_to_buy}.")
@@ -560,7 +560,7 @@ class StockBot:
                     side='sell',
                     type='limit',
                     limit_price=price_to_sell,
-                    time_in_force='gtc'
+                    time_in_force='ioc'
                 )
             else:
                 log_output(f"No shares to sell for {self.symbol} at limit price ${price_to_sell}.")
