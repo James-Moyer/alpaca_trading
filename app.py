@@ -498,7 +498,8 @@ class StockBot:
         """
         shares_held = get_shares_held(self.symbol)
         if type == 'limit':
-            price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            # price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            price_to_buy = round(self.current_price, 2)
             if shares_held < 0:
                 shares_to_buy = abs(shares_held)
             else:
@@ -546,7 +547,8 @@ class StockBot:
             return
         
         if type == 'limit':
-            price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            # price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
+            price_to_sell = round(self.current_price, 2)
             if num_shares_held > 0:
                 num_shares_to_sell = num_shares_held
             elif num_shares_held == 0:
