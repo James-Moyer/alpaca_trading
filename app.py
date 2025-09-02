@@ -430,9 +430,9 @@ def buffer_limit_price(entry_price, is_buy):
     :return: Adjusted limit price.
     """
     if is_buy:
-        return round(entry_price * (1 - LIMIT_ORDER_BUFFER_PERCENTAGE), 2)
+        return round(entry_price * (1 - (LIMIT_ORDER_BUFFER_PERCENTAGE / 100)), 2)
     else:
-        return round(entry_price * (1 + LIMIT_ORDER_BUFFER_PERCENTAGE), 2)
+        return round(entry_price * (1 + (LIMIT_ORDER_BUFFER_PERCENTAGE / 100)), 2)
 
 
 class StockBot:
