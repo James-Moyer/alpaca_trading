@@ -45,9 +45,10 @@ MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 STOP_LOSS_ENABLED = True  # Enable stop loss functionality
-LOGIC_FLIPPED = False # Flip the buy/sell logic and use a stop gain
+LOGIC_FLIPPED = True # Flip the buy/sell logic and use a stop gain
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
 TRADE_STOP_LOSS_PERCENTAGE = 0.05 # Stop loss percentage for trades
+LIMIT_ORDER_BUFFER_PERCENTAGE = 0.01  # Gives leeway for limit orders to be filled
 
 SYMBOL = "QQQ"
 
@@ -153,11 +154,9 @@ def wait_for_orders_to_close(symbol, timeout=None):
     :return: True if no orders are open, False if timeout occurs.
     """
     start_time = time.time()
-    log_output(f"Waiting for order to close for {symbol}...")
     while True:
         outstanding_orders = ALPACA_API.list_orders(status='open', symbols=[symbol])
         if not outstanding_orders:
-            log_output(f"All orders closed for {symbol}.")
             return True
         if timeout is not None and time.time() - start_time > timeout:
             log_output(f"Timeout waiting for order to close for {symbol}.")
@@ -422,6 +421,20 @@ def get_account_daily_percent_gain_loss():
     account = ALPACA_API.get_account()
     return percent_difference(float(account.equity), float(account.last_equity))
 
+def buffer_limit_price(entry_price, is_buy):
+    """
+    Calculate a limit price slightly worse than the entry price to increase the chance of order being filled.
+
+    :param entry_price: The entry price of the stock.
+    :param is_buy: True if calculating for a buy order, False for a sell order.
+    :return: Adjusted limit price.
+    """
+    if is_buy:
+        return round(entry_price * (1 - LIMIT_ORDER_BUFFER_PERCENTAGE), 2)
+    else:
+        return round(entry_price * (1 + LIMIT_ORDER_BUFFER_PERCENTAGE), 2)
+
+
 class StockBot:
     def __init__(self, symbol, log=False):
         self.symbol = symbol
@@ -498,8 +511,8 @@ class StockBot:
         """
         shares_held = get_shares_held(self.symbol)
         if type == 'limit':
-            # price_to_buy = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
-            price_to_buy = round(self.current_price, 2)
+            price_to_buy = buffer_limit_price(self.current_price, is_buy=True)
+
             if shares_held < 0:
                 shares_to_buy = abs(shares_held)
             else:
@@ -547,8 +560,7 @@ class StockBot:
             return
         
         if type == 'limit':
-            # price_to_sell = round(getattr(self, f"ema_{PERIOD_FOR_CROSSING}"), 2)
-            price_to_sell = round(self.current_price, 2)
+            price_to_sell = buffer_limit_price(self.current_price, is_buy=False)
             if num_shares_held > 0:
                 num_shares_to_sell = num_shares_held
             elif num_shares_held == 0:
@@ -857,6 +869,7 @@ class StockBot:
             log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
             self.reset_to_zero_shares(reset_holding_flags=False)
             # reset the max daily change to the current daily change
+            wait_for_orders_to_close(self.symbol)
             self.max_daily_change = self.daily_change
             
 
