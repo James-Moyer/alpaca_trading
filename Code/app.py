@@ -14,43 +14,27 @@ Steps for running on server:
     nohup python app.py &
 """
 
-import os, shutil, time, pytz, requests
+import os, shutil, time, requests
 from datetime import datetime, timedelta, date
-from zoneinfo import ZoneInfo
 from math import ceil, floor
 from dotenv import load_dotenv
-from alpaca_trade_api.rest import REST, TimeFrame, APIError
+from alpaca_trade_api.rest import TimeFrame, APIError
+
+from common.project_constants import *
+from common.math_common import *
+from common.alpaca_common import initialize_api
 
 from stock_exceptions import StopForDay, StopEntirely
 
-# Load environment variables
-load_dotenv(override=True)
-API_KEY = os.getenv("APCA_API_KEY_ID")
-SECRET_KEY = os.getenv("APCA_API_SECRET_KEY")
-BASE_URL = os.getenv("APCA_API_BASE_URL")
-
-# Initialize API
-ALPACA_API = REST(API_KEY, SECRET_KEY, BASE_URL, api_version='v2')
-
-# EMA constants
-PERIODS = [50, 20]  # EMA periods to calculate
-PERIOD_FOR_CROSSING = 50
 assert PERIOD_FOR_CROSSING in PERIODS, f"PERIOD_FOR_CROSSING must be one of {PERIODS}"
 
-TICK_INTERVAL_SECONDS = 5 # Interval in seconds to process trades
+# Load environment variables
+load_dotenv(dotenv_path=ENV_FILE, override=True)
+ALPACA_API = initialize_api()
+
+
+# Number of closing prices to store for calculating EMAs
 NUM_CLOSING_PRICES = PERIOD_FOR_CROSSING - 1
-
-MINUTES_UNTIL_TRADING_BEGINS = 5
-MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
-OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
-
-STOP_LOSS_ENABLED = True  # Enable stop loss functionality
-LOGIC_FLIPPED = True # Flip the buy/sell logic and use a stop gain
-DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
-TRADE_STOP_LOSS_PERCENTAGE = 0.05 # Stop loss percentage for trades
-LIMIT_ORDER_BUFFER_PERCENTAGE = 0.01  # Gives leeway for limit orders to be filled
-
-SYMBOL = "QQQ"
 
 LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
@@ -58,15 +42,6 @@ TRADES_FILE = "trades.log"
 
 OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADES_FILE]
 
-EASTERN_TZ = ZoneInfo("America/New_York")
-
-def calculate_smoothing_factor(period):
-    """Calculate the smoothing factor for EMA."""
-    return 2 / (period + 1)
-
-def calculate_ema(current_price, prev_ema, smoothing_factor):
-    """Calculate EMA given current price and previous EMA."""
-    return (smoothing_factor * current_price) + ((1 - smoothing_factor) * prev_ema)
 
 def build_plot_header():
     """Build the header for the plot file."""
@@ -77,7 +52,7 @@ def build_plot_header():
 
 def build_trades_header():
     """Build the header for trades log."""
-    return "submitted time, submitted price, filled time, filled price, action, symbol, shares"
+    return "submitted time, submitted price, filled time, filled price, action, symbol, shares requested, shares filled, type"
 
 def build_header(file) -> str:
     if file == PLOT_FILE:
@@ -87,18 +62,17 @@ def build_header(file) -> str:
     else:
         return None
 
-def log_headers():
-    for file in OUTPUT_FILES:
+def log_headers(files=OUTPUT_FILES):
+    for file in files:
         header = build_header(file)
         if header and not os.path.exists(file):
             log_output(header, file=file, log_time=False)
 
 def log_output(message, file=LOG_FILE, log_time=True):
     """Log output to a file."""
-    cst = pytz.timezone('US/Central')
     with open(file, "a") as f:
         if log_time:
-            now_cst = datetime.now(cst)
+            now_cst = datetime.now(CENTRAL_TZ)
             f.write(f"{now_cst}, {message}\n")
         else:
             f.write(f"{message}\n")
@@ -223,7 +197,7 @@ def get_minutes_since(utc_datetime: datetime) -> int:
     :param utc_datetime: A datetime object in UTC.
     :return: Number of minutes since the given datetime.
     """
-    now = datetime.now(ZoneInfo("UTC"))
+    now = datetime.now(UTC_TZ)
     time_difference = now - utc_datetime
     return ceil(time_difference.total_seconds() / 60)
 
@@ -234,7 +208,7 @@ def get_seconds_since(utc_datetime: datetime) -> int:
     :param utc_datetime: A datetime object in UTC.
     :return: Number of seconds since the given datetime.
     """
-    now = datetime.now(ZoneInfo("UTC"))
+    now = datetime.now(UTC_TZ)
     time_difference = now - utc_datetime
     return time_difference.total_seconds()
 
@@ -242,8 +216,8 @@ def get_minutes_until_market_open(clock=None) -> int:
     """Get the minutes until the market opens."""
     if clock is None:
         clock = ALPACA_API.get_clock()
-    next_opening_time = clock.next_open.astimezone(pytz.UTC)
-    now = datetime.now(pytz.UTC)
+    next_opening_time = clock.next_open.astimezone(UTC_TZ)
+    now = datetime.now(UTC_TZ)
     time_until_open = (next_opening_time - now).total_seconds() / 60
     return ceil(time_until_open)
 
@@ -251,8 +225,8 @@ def get_minutes_until_market_close(clock=None) -> int:
     """Get the minutes until the market closes."""
     if clock is None:
         clock = ALPACA_API.get_clock()
-    next_closing_time = clock.next_close.astimezone(pytz.UTC)
-    now = datetime.now(pytz.UTC)
+    next_closing_time = clock.next_close.astimezone(UTC_TZ)
+    now = datetime.now(UTC_TZ)
     time_until_close = (next_closing_time - now).total_seconds() / 60
     return ceil(time_until_close)
 
@@ -264,7 +238,7 @@ def get_market_close_time(day_str=None) -> datetime:
     :return: Market close time as a datetime object in Eastern Time.
     """
     if day_str is None:
-        day_str = datetime.now(pytz.UTC).astimezone(EASTERN_TZ).strftime('%Y-%m-%d')
+        day_str = datetime.now(UTC_TZ).astimezone(EASTERN_TZ).strftime('%Y-%m-%d')
 
     # Get today's calendar entry
     calendar = ALPACA_API.get_calendar(start=day_str, end=day_str)
@@ -283,7 +257,7 @@ def get_market_open_time(day_str=None) -> datetime:
     :return: Market open time as a datetime object in Eastern Time.
     """
     if day_str is None:
-        day_str = datetime.now(pytz.UTC).astimezone(EASTERN_TZ).strftime('%Y-%m-%d')
+        day_str = datetime.now(UTC_TZ).astimezone(EASTERN_TZ).strftime('%Y-%m-%d')
 
     # Get today's calendar entry
     calendar = ALPACA_API.get_calendar(start=day_str, end=day_str)
@@ -370,9 +344,8 @@ def get_orders_for_day(symbol, day=None):
     order_data = []
     for order in orders:
         filled_price = order.filled_avg_price if order.filled_avg_price else None
-        cst = pytz.timezone('US/Central')
-        submitted_time_cst = order.submitted_at.astimezone(cst) if order.submitted_at else None
-        filled_time_cst = order.filled_at.astimezone(cst) if order.filled_at else None
+        submitted_time_cst = order.submitted_at.astimezone(CENTRAL_TZ) if order.submitted_at else None
+        filled_time_cst = order.filled_at.astimezone(CENTRAL_TZ) if order.filled_at else None
         order_data.append({
             'side': order.side,
             'submitted_time': submitted_time_cst,
@@ -381,36 +354,10 @@ def get_orders_for_day(symbol, day=None):
             'filled_price': filled_price,
             'symbol': order.symbol,
             'qty': order.qty,
+            'filled_qty': order.filled_qty,
+            'type': order.type
         })
-    return reversed(order_data)
-
-def best_fit_slope(y_values):
-    n = len(y_values)
-    x_values = list(range(n))  # assume x = 0, 1, 2, ..., n-1
-
-    x_mean = sum(x_values) / n
-    y_mean = sum(y_values) / n
-
-    numerator = sum((x - x_mean) * (y - y_mean) for x, y in zip(x_values, y_values))
-    denominator = sum((x - x_mean) ** 2 for x in x_values)
-
-    if denominator == 0:
-        return 0  # avoid division by zero for constant or single-point input
-
-    slope = numerator / denominator
-    return slope
-
-def percent_difference(value1, value2):
-    """
-    Calculate the percentage difference between two values.
-
-    :param value1: First value
-    :param value2: Second value
-    :return: Percentage difference
-    """
-    if value2 == 0:
-        raise ValueError("Cannot calculate percentage difference with a denominator of zero.")
-    return ((value1 - value2) / value2) * 100
+    return list(reversed(order_data))
 
 def get_account_daily_percent_gain_loss():
     """
@@ -492,6 +439,7 @@ class StockBot:
         Set the EMA using the historical prices.
         """
         if len(self.stock_closing_minute_prices) == NUM_CLOSING_PRICES:
+            # TODO - if its only storing the minimum number of prices, we can't calculate EMA for higher periods
             historical_prices_with_current = self.stock_closing_minute_prices + [self.current_price]
             for period in PERIODS:
                 smoothing_factor = calculate_smoothing_factor(period)
@@ -685,15 +633,18 @@ class StockBot:
             return True
         return False
 
+
     def check_enter_short_condition_flipped(self):
         if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
             return True
         return False
 
+
     def check_enter_long_condition_flipped(self):
         if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
             return True
         return False
+
 
     def set_latest_minute_closed_price(self):
         """
@@ -796,7 +747,7 @@ class StockBot:
         """
         orders = get_orders_for_day(self.symbol)
         for order in orders:
-            log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}", file=TRADES_FILE, log_time=False)
+            log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}, {order['filled_qty']}, {order['type']}", file=TRADES_FILE, log_time=False)
 
 
     def archive_logs(self):
@@ -821,7 +772,7 @@ class StockBot:
         Wait until the next tick interval. Each second checks if a new closing price is available.
         """
         next_tick_time = self.last_tick + timedelta(seconds=TICK_INTERVAL_SECONDS)
-        while datetime.now(pytz.UTC) < next_tick_time:
+        while datetime.now(UTC_TZ) < next_tick_time:
             self.set_latest_minute_closed_price()
             time.sleep(1)
 
@@ -945,7 +896,7 @@ class StockBot:
 
 
     def set_tick_data(self):
-        self.last_tick = datetime.now(pytz.UTC)
+        self.last_tick = datetime.now(UTC_TZ)
         self.daily_change = get_account_daily_percent_gain_loss()
         if self.daily_change > self.max_daily_change:
             self.max_daily_change = self.daily_change
