@@ -620,7 +620,7 @@ class StockBot:
         """
         Check if the conditions to enter a short position are met.
         """
-        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
+        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
             return True
         return False
 
@@ -629,19 +629,19 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
+        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
             return True
         return False
 
 
     def check_enter_short_condition_flipped(self):
-        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
+        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
             return True
         return False
 
 
     def check_enter_long_condition_flipped(self):
-        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
+        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
             return True
         return False
 
@@ -769,11 +769,14 @@ class StockBot:
 
     def wait_for_next_tick(self):
         """
-        Wait until the next tick interval. Each second checks if a new closing price is available.
+        Wait until the next tick interval. Each second checks if a new closing price is available and if stop loss conditions are met.
         """
         next_tick_time = self.last_tick + timedelta(seconds=TICK_INTERVAL_SECONDS)
         while datetime.now(UTC_TZ) < next_tick_time:
             self.set_latest_minute_closed_price()
+            if STOP_LOSS_ENABLED:
+                self.check_trade_stop_loss()
+                self.check_day_stop_loss()
             time.sleep(1)
 
 
@@ -822,7 +825,6 @@ class StockBot:
             # reset the max daily change to the current daily change
             wait_for_orders_to_close(self.symbol)
             self.max_daily_change = self.daily_change
-            
 
 
     def check_day_stop_loss(self):
@@ -837,8 +839,8 @@ class StockBot:
 
 
     def process_trades(self):
-        if STOP_LOSS_ENABLED:
-            self.check_day_stop_loss()
+        # if STOP_LOSS_ENABLED:
+        #     self.check_day_stop_loss()
 
         if len(self.stock_closing_minute_prices) < NUM_CLOSING_PRICES:
             return
@@ -866,8 +868,8 @@ class StockBot:
                         self.holding_long = False
                 self.position_initialized = True
 
-            if STOP_LOSS_ENABLED:
-                self.check_trade_stop_loss()
+            # if STOP_LOSS_ENABLED:
+            #     self.check_trade_stop_loss()
 
             if LOGIC_FLIPPED:
                 if self.check_enter_long_condition_flipped():

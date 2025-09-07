@@ -33,10 +33,10 @@ SYMBOL = "QQQ"
 PERIODS = [50, 20]  # EMA periods to calculate and log
 PERIOD_FOR_CROSSING = 50 # EMA used to track crossings with stock price
 
-TICK_INTERVAL_SECONDS = 5 # Interval in seconds to process trades
+TICK_INTERVAL_SECONDS = 60 # Interval in seconds to process trades
 
 MINUTES_UNTIL_TRADING_BEGINS = 5
-MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30
+MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 5
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 STOP_LOSS_ENABLED = True  # Enable stop loss functionality
