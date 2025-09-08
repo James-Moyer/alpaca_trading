@@ -39,6 +39,7 @@ NUM_CLOSING_PRICES = PERIOD_FOR_CROSSING - 1
 LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
 TRADES_FILE = "trades.log"
+LOG_PATH = os.path.join(PROJECT_ROOT, "Logs")
 
 OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADES_FILE]
 
@@ -754,6 +755,8 @@ class StockBot:
         today = date.today()
         folder_name = today.strftime("%Y-%m-%d")
         month_folder = today.strftime("%Y-%m")
+
+        month_folder = os.path.join(LOG_PATH, month_folder)
 
         if not os.path.exists(month_folder):
             os.makedirs(month_folder)
