@@ -40,8 +40,9 @@ MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 5
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 STOP_LOSS_ENABLED = True  # Enable stop loss functionality
-LOGIC_FLIPPED = True # Flip the buy/sell logic
+LOGIC_FLIPPED = False # Flip the buy/sell logic
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
 TRADE_STOP_LOSS_PERCENTAGE = 0.05 # Stop loss percentage for trades
-LIMIT_ORDER_BUFFER_PERCENTAGE = 0.01  # Gives leeway for limit orders to be filled
 
+LIMIT_ORDER_BUFFER_PERCENTAGE = 0.01  # Gives leeway for limit orders to be filled
+LIMIT_ORDER_FILL_TYPE = "gtc"  # Options: 'gtc', 'ioc', 'fok'

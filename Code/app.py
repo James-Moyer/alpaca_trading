@@ -18,13 +18,13 @@ import os, shutil, time, requests
 from datetime import datetime, timedelta, date
 from math import ceil, floor
 from dotenv import load_dotenv
-from alpaca_trade_api.rest import TimeFrame, APIError
+from alpaca_trade_api.rest import TimeFrame, APIError, REST
 
-from common.project_constants import *
-from common.math_common import *
-from common.alpaca_common import initialize_api
+from .common.project_constants import *
+from .common.math_common import *
+from .common.alpaca_common import initialize_api
 
-from stock_exceptions import StopForDay, StopEntirely
+from .stock_exceptions import StopForDay, StopEntirely
 
 assert PERIOD_FOR_CROSSING in PERIODS, f"PERIOD_FOR_CROSSING must be one of {PERIODS}"
 
@@ -321,7 +321,7 @@ def wait_for_market_close():
             return
         time.sleep(1)
 
-def get_orders_for_day(symbol, day=None):
+def get_orders_for_day(api: REST, symbol, day=None):
     """
     Get all orders for a symbol on a given day.
 
@@ -334,7 +334,7 @@ def get_orders_for_day(symbol, day=None):
 
     start = datetime.combine(day, datetime.min.time(), tzinfo=EASTERN_TZ)
     end = start + timedelta(days=1)
-    orders = ALPACA_API.list_orders(
+    orders = api.list_orders(
         status='all',
         after=start.isoformat(),
         until=end.isoformat(),
@@ -475,7 +475,7 @@ class StockBot:
                     side='buy',
                     type='limit',
                     limit_price=price_to_buy,
-                    time_in_force='ioc'
+                    time_in_force=LIMIT_ORDER_FILL_TYPE
                 )
             else:
                 log_output(f"No shares to buy for {self.symbol} at limit price ${price_to_buy}.")
@@ -523,7 +523,7 @@ class StockBot:
                     side='sell',
                     type='limit',
                     limit_price=price_to_sell,
-                    time_in_force='ioc'
+                    time_in_force=LIMIT_ORDER_FILL_TYPE
                 )
             else:
                 log_output(f"No shares to sell for {self.symbol} at limit price ${price_to_sell}.")
@@ -621,7 +621,7 @@ class StockBot:
         """
         Check if the conditions to enter a short position are met.
         """
-        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
             return True
         return False
 
@@ -630,19 +630,19 @@ class StockBot:
         """
         Check if the conditions to enter a long position are met.
         """
-        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
             return True
         return False
 
 
     def check_enter_short_condition_flipped(self):
-        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") > self.current_price:
+        if self.position_initialized and not self.holding_short and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") >= self.current_price:
             return True
         return False
 
 
     def check_enter_long_condition_flipped(self):
-        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") < self.current_price:
+        if self.position_initialized and not self.holding_long and getattr(self, f"ema_{PERIOD_FOR_CROSSING}") <= self.current_price:
             return True
         return False
 
@@ -746,7 +746,7 @@ class StockBot:
         """
         Log the trades for the day.
         """
-        orders = get_orders_for_day(self.symbol)
+        orders = get_orders_for_day(ALPACA_API, self.symbol)
         for order in orders:
             log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}, {order['filled_qty']}, {order['type']}", file=TRADES_FILE, log_time=False)
 
@@ -784,12 +784,12 @@ class StockBot:
 
 
     def enter_long_position(self):
-        log_output(f"Entering long position for {self.symbol}.")
+        log_output(f"Entering long position for {self.symbol}. Ma Dev: {percent_difference(getattr(self, f'ema_{PERIOD_FOR_CROSSING}'), self.current_price):.3f}%")
         self.buy_max_shares()
 
 
     def enter_short_position(self):
-        log_output(f"Entering short position for {self.symbol}.")
+        log_output(f"Entering short position for {self.symbol}. Ma Dev: {percent_difference(getattr(self, f'ema_{PERIOD_FOR_CROSSING}'), self.current_price):.3f}%")
         self.sell_max_shares()
 
 
