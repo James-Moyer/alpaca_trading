@@ -11,7 +11,7 @@ Steps for running on server:
 3. start the virtual environment:
     source alpaca-env/bin/activate
 4. run the script as a background process:
-    nohup python app.py &
+    nohup python -m Code.app &
 """
 
 import os, shutil, time, requests
@@ -770,6 +770,17 @@ class StockBot:
                 shutil.move(file, os.path.join(output_folder_path, file))
 
 
+    def process_stop_loss(self):
+        self.daily_change = get_account_daily_percent_gain_loss()
+        if self.daily_change > self.max_daily_change:
+            self.max_daily_change = self.daily_change
+        if self.daily_change < self.min_daily_change:
+            self.min_daily_change = self.daily_change
+
+        self.check_trade_stop_loss()
+        self.check_day_stop_loss()
+
+
     def wait_for_next_tick(self):
         """
         Wait until the next tick interval. Each second checks if a new closing price is available and if stop loss conditions are met.
@@ -778,8 +789,7 @@ class StockBot:
         while datetime.now(UTC_TZ) < next_tick_time:
             self.set_latest_minute_closed_price()
             if STOP_LOSS_ENABLED:
-                self.check_trade_stop_loss()
-                self.check_day_stop_loss()
+                self.process_stop_loss()
             time.sleep(1)
 
 
@@ -902,11 +912,6 @@ class StockBot:
 
     def set_tick_data(self):
         self.last_tick = datetime.now(UTC_TZ)
-        self.daily_change = get_account_daily_percent_gain_loss()
-        if self.daily_change > self.max_daily_change:
-            self.max_daily_change = self.daily_change
-        if self.daily_change < self.min_daily_change:
-            self.min_daily_change = self.daily_change
 
         self.set_latest_minute_closed_price()
         self.set_current_price()
