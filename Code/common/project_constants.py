@@ -36,7 +36,7 @@ PERIOD_FOR_CROSSING = 50 # EMA used to track crossings with stock price
 TICK_INTERVAL_SECONDS = 60 # Interval in seconds to process trades
 
 MINUTES_UNTIL_TRADING_BEGINS = 5
-MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 5
+MINUTES_WITHIN_CLOSE_TO_NOT_ENTER_TRADES = 30 # 30 = spam, 5 = long
 OUTLIER_PERCENTAGE = 0.5  # Percentage change to consider a price outlier
 
 DAY_STOP_LOSS_ENABLED = True  # Enable daily stop loss functionality

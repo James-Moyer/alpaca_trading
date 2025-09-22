@@ -589,7 +589,8 @@ class StockBot:
             type = 'limit'
         else:
             type = 'limit'
-
+        
+        self.reset_trails()
         self.perform_trade('buy', type=type)
             
         self.holding_long = True
@@ -604,14 +605,16 @@ class StockBot:
         else:
             type = 'limit'
 
+        if num_shares_held < 0:
+            log_output(f"ERROR: Cannot enter short position for {self.symbol} as it is currently shorted with {num_shares_held} shares held.")
+            return
+
         if num_shares_held > 0:
             self.perform_trade('sell', type='market')
             wait_for_orders_to_close(self.symbol)
-            self.perform_trade('sell', type=type)
-        elif num_shares_held == 0:
-            self.perform_trade('sell', type=type)
-        else:
-            log_output(f"Already in a shorted position ({num_shares_held}) for {self.symbol}.")
+            
+        self.reset_trails()
+        self.perform_trade('sell', type=type)
 
         self.holding_long = False
         self.holding_short = True
@@ -769,6 +772,10 @@ class StockBot:
             if os.path.exists(file):
                 shutil.move(file, os.path.join(output_folder_path, file))
 
+    
+    def update_daily_change(self):
+        self.daily_change = get_account_daily_percent_gain_loss()
+
 
     def update_stop_loss(self):
         if self.daily_change > self.max_daily_change:
@@ -787,7 +794,7 @@ class StockBot:
         next_tick_time = self.last_tick + timedelta(seconds=TICK_INTERVAL_SECONDS)
         while datetime.now(UTC_TZ) < next_tick_time:
             self.set_latest_minute_closed_price()
-            self.daily_change = get_account_daily_percent_gain_loss()
+            self.update_daily_change()
             if STOP_GAIN_ENABLED:
                 self.update_stop_gain()
                 self.check_trade_stop_gain()
@@ -827,6 +834,12 @@ class StockBot:
         log_headers()
 
 
+    def reset_trails(self):
+        self.update_daily_change()
+        self.max_daily_change = self.daily_change
+        self.min_daily_change = self.daily_change
+
+
     def check_trade_stop_gain(self):
         """
         Check if the trade stop gain condition is met.
@@ -836,8 +849,8 @@ class StockBot:
         if self.daily_change > stop_loss_threshold_flipped:
             log_output(f"Trade stop gain triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
             self.reset_to_zero_shares(reset_holding_flags=False)
-            # reset the min daily change to the current daily change
-            self.min_daily_change = self.daily_change
+            wait_for_orders_to_close(self.symbol)
+            self.reset_trails()
 
 
     def check_trade_stop_loss(self):
@@ -849,9 +862,8 @@ class StockBot:
         if self.daily_change < stop_loss_threshold:
             log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
             self.reset_to_zero_shares(reset_holding_flags=False)
-            # reset the max daily change to the current daily change
             wait_for_orders_to_close(self.symbol)
-            self.max_daily_change = self.daily_change
+            self.reset_trails()
 
 
     def check_day_stop_loss(self):
