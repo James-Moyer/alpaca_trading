@@ -81,9 +81,12 @@ def log_output(message, file=LOG_FILE, log_time=True):
 def get_max_quantity_long(symbol, price=None) -> int:
     """Get the maximum quantity of shares that can be bought. If price is provided, use that price to calculate. Otherwise, use the current ask price."""
     account = ALPACA_API.get_account()
-    buying_power = float(account.buying_power)
+    if MARGIN_TRADE:
+        money_available = float(account.buying_power)
+    else:
+        money_available = float(account.cash)
     current_price = price if price is not None else ALPACA_API.get_latest_quote(symbol).ask_price
-    max_quantity = int(buying_power / current_price)
+    max_quantity = int(money_available / current_price)
     return max_quantity
 
 def get_max_quantity_short(symbol, price=None) -> int:
@@ -553,8 +556,6 @@ class StockBot:
         Perform a trade action (buy/sell).
         :param action: 'buy' or 'sell'
         """
-        cancel_all_open_orders(self.symbol)
-
         if action == 'buy':
             self.buy(type=type)
         elif action == 'sell':
@@ -579,6 +580,7 @@ class StockBot:
 
 
     def buy_max_shares(self):
+        cancel_all_open_orders(self.symbol)
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held < 0:
@@ -590,7 +592,7 @@ class StockBot:
         else:
             type = 'limit'
         
-        self.reset_trails()
+        self.reset_stop_indicators()
         self.perform_trade('buy', type=type)
             
         self.holding_long = True
@@ -598,6 +600,7 @@ class StockBot:
 
     
     def sell_max_shares(self):
+        cancel_all_open_orders(self.symbol)
         num_shares_held = get_shares_held(self.symbol)
 
         if STOP_LOSS_ENABLED:
@@ -613,7 +616,7 @@ class StockBot:
             self.perform_trade('sell', type='market')
             wait_for_orders_to_close(self.symbol)
             
-        self.reset_trails()
+        self.reset_stop_indicators()
         self.perform_trade('sell', type=type)
 
         self.holding_long = False
@@ -722,6 +725,7 @@ class StockBot:
         
 
     def reset_to_zero_shares(self, reset_holding_flags=True):
+        cancel_all_open_orders(self.symbol)
         log_output(f"Resetting shares held for {self.symbol} to zero.")
         num_shares = get_shares_held(self.symbol)
         if num_shares > 0:
@@ -834,7 +838,7 @@ class StockBot:
         log_headers()
 
 
-    def reset_trails(self):
+    def reset_stop_indicators(self):
         self.update_daily_change()
         self.max_daily_change = self.daily_change
         self.min_daily_change = self.daily_change
@@ -850,7 +854,7 @@ class StockBot:
             log_output(f"Trade stop gain triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
             self.reset_to_zero_shares(reset_holding_flags=False)
             wait_for_orders_to_close(self.symbol)
-            self.reset_trails()
+            self.reset_stop_indicators()
 
 
     def check_trade_stop_loss(self):
@@ -863,7 +867,7 @@ class StockBot:
             log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
             self.reset_to_zero_shares(reset_holding_flags=False)
             wait_for_orders_to_close(self.symbol)
-            self.reset_trails()
+            self.reset_stop_indicators()
 
 
     def check_day_stop_loss(self):

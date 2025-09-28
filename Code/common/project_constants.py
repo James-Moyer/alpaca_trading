@@ -44,6 +44,7 @@ STOP_LOSS_ENABLED = True  # Enable stop loss functionality
 STOP_GAIN_ENABLED = True  # Enable stop gain functionality
 
 LOGIC_FLIPPED = False # Flip the buy/sell logic - False = Spam logic, True = Long logic
+MARGIN_TRADE = False 
 DAILY_STOP_LOSS_PERCENTAGE = -2.0  # Stop trading for the day if this percent loss is reached
 TRADE_STOP_LOSS_PERCENTAGE = 0.05 # Stop loss percentage for trades
 TRADE_STOP_GAIN_PERCENTAGE = 0.05 # Take profit percentage for trades
