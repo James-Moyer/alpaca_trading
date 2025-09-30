@@ -38,10 +38,12 @@ NUM_CLOSING_PRICES = PERIOD_FOR_CROSSING - 1
 
 LOG_FILE = "output.log"
 PLOT_FILE = "plot.log"
+TRADE_SUMMARY_FILE = "trade_summary.log"
 TRADES_FILE = "trades.log"
+
 LOG_PATH = os.path.join(PROJECT_ROOT, "Logs")
 
-OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADES_FILE]
+OUTPUT_FILES = [LOG_FILE, PLOT_FILE, TRADE_SUMMARY_FILE, TRADES_FILE]
 
 
 def build_plot_header():
@@ -49,15 +51,22 @@ def build_plot_header():
     header = "Time, Stock, Daily Change (%)"
     for period in PERIODS:
         header += f", {period} EMA"
+    header += ", Shares Held"
     return header
+
+def build_trade_summary_header():
+    """Build the header for trade summary log."""
+    return "submitted time, submitted price, filled time, filled price, action, symbol, shares requested, shares filled, type"
 
 def build_trades_header():
     """Build the header for trades log."""
-    return "submitted time, submitted price, filled time, filled price, action, symbol, shares requested, shares filled, type"
+    return "Submitted Time, Enter Long Price, Exit Long Price, Enter Short Price, Exit Short Price, Stop Loss Price, Stop Gain Price"
 
 def build_header(file) -> str:
     if file == PLOT_FILE:
         return build_plot_header()
+    elif file == TRADE_SUMMARY_FILE:
+        return build_trade_summary_header()
     elif file == TRADES_FILE:
         return build_trades_header()
     else:
@@ -575,6 +584,10 @@ class StockBot:
                 if ema_value is None:
                     return
                 log_str += f"{ema_value:.2f}, "
+            
+            shares_held = get_shares_held(self.symbol)
+            log_str += f"{shares_held}, "
+
             log_str = log_str.rstrip(", ")
             log_output(log_str, file=PLOT_FILE)
 
@@ -584,6 +597,7 @@ class StockBot:
         num_shares_held = get_shares_held(self.symbol)
 
         if num_shares_held < 0:
+            self.log_trade(exit_short_price=1)
             self.perform_trade('buy', type='market')
             wait_for_orders_to_close(self.symbol)
 
@@ -593,6 +607,7 @@ class StockBot:
             type = 'limit'
         
         self.reset_stop_indicators()
+        self.log_trade(enter_long_price=1)
         self.perform_trade('buy', type=type)
             
         self.holding_long = True
@@ -613,10 +628,12 @@ class StockBot:
             return
 
         if num_shares_held > 0:
+            self.log_trade(exit_long_price=1)
             self.perform_trade('sell', type='market')
             wait_for_orders_to_close(self.symbol)
             
         self.reset_stop_indicators()
+        self.log_trade(enter_short_price=1)
         self.perform_trade('sell', type=type)
 
         self.holding_long = False
@@ -730,9 +747,14 @@ class StockBot:
         num_shares = get_shares_held(self.symbol)
         if num_shares > 0:
             log_output(f"Selling all shares of {self.symbol} at market price.")
+            # ugly if statements because whenever it's false we handle the logging outside the call
+            if reset_holding_flags:
+                self.log_trade(exit_long_price=1)
             self.perform_trade('sell', type='market')
         elif num_shares < 0:
             log_output(f"Closing short position for {self.symbol} at market price.")
+            if reset_holding_flags:
+                self.log_trade(exit_short_price=1)
             self.perform_trade('buy', type='market')
         else:
             log_output(f"No shares held for {self.symbol}, nothing to reset.")
@@ -749,13 +771,20 @@ class StockBot:
         self.reset_to_zero_shares()
 
 
-    def log_trades(self):
+    def log_trade_summary(self):
         """
         Log the trades for the day.
         """
         orders = get_orders_for_day(ALPACA_API, self.symbol)
         for order in orders:
-            log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}, {order['filled_qty']}, {order['type']}", file=TRADES_FILE, log_time=False)
+            log_output(f"{order['submitted_time']}, {order['submitted_price']}, {order['filled_time']}, {order['filled_price']}, {order['side']}, {order['symbol']}, {order['qty']}, {order['filled_qty']}, {order['type']}", file=TRADE_SUMMARY_FILE, log_time=False)
+
+
+    def log_trade(self, enter_long_price=None, exit_long_price=None, enter_short_price=None, exit_short_price=None, stop_loss_price=None, stop_gain_price=None):
+        """
+        Expects 1 price to be non-None, useful for mapping a trade type to time
+        """
+        log_output(f"{enter_long_price}, {exit_long_price}, {enter_short_price}, {exit_short_price}, {stop_loss_price}, {stop_gain_price}", file=TRADES_FILE)
 
 
     def archive_logs(self):
@@ -833,7 +862,7 @@ class StockBot:
         self.current_price = None
         self.position_initialized = False
         self.five_minute_processed = False
-        self.log_trades()
+        self.log_trade_summary()
         self.archive_logs()
         log_headers()
 
@@ -852,6 +881,7 @@ class StockBot:
         stop_loss_threshold_flipped = self.min_daily_change + TRADE_STOP_GAIN_PERCENTAGE
         if self.daily_change > stop_loss_threshold_flipped:
             log_output(f"Trade stop gain triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, min daily change: {self.min_daily_change:.2f}%.")
+            self.log_trade(stop_gain_price=1)
             self.reset_to_zero_shares(reset_holding_flags=False)
             wait_for_orders_to_close(self.symbol)
             self.reset_stop_indicators()
@@ -865,6 +895,7 @@ class StockBot:
         stop_loss_threshold = self.max_daily_change - TRADE_STOP_LOSS_PERCENTAGE
         if self.daily_change < stop_loss_threshold:
             log_output(f"Trade stop loss triggered for {self.symbol}. Daily change: {self.daily_change:.2f}%, max daily change: {self.max_daily_change:.2f}%.")
+            self.log_trade(stop_loss_price=1)
             self.reset_to_zero_shares(reset_holding_flags=False)
             wait_for_orders_to_close(self.symbol)
             self.reset_stop_indicators()
