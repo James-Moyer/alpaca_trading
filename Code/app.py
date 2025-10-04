@@ -862,6 +862,8 @@ class StockBot:
         self.current_price = None
         self.position_initialized = False
         self.five_minute_processed = False
+        self.max_daily_change = 0.0
+        self.min_daily_change = 0.0
         self.log_trade_summary()
         self.archive_logs()
         log_headers()
